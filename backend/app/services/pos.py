@@ -2595,6 +2595,10 @@ def add_shift_manual_movement(
         # Conditional DML checks current cash and increments atomically, including on SQLite.
         available = (PosTurnoCaja.fondo_inicial + PosTurnoCaja.total_efectivo
                      + PosTurnoCaja.ingresos_manuales - PosTurnoCaja.retiros_manuales)
+        if db.get_bind().dialect.name == "sqlite":
+            # SQLite subtracts these NUMERIC(18, 4) fields as binary floats.
+            # Compare at storage scale inside the UPDATE, never round the request.
+            available = func.round(available, PosTurnoCaja.retiros_manuales.type.scale)
         result = db.execute(
             update(PosTurnoCaja).where(
                 PosTurnoCaja.id == shift.id,
@@ -3106,6 +3110,7 @@ def create_sale(
     items: list,
     payments: list | None,
     ip_address: str | None,
+    operation_folio: str | None = None,
 ) -> SaleResponse:
     validate_pos_access(user, empresa)
     warehouse, resolved_lines, subtotal_bruto, descuento_lineas_total, impuesto_total = resolve_sale_lines(
@@ -3137,7 +3142,7 @@ def create_sale(
     )
 
     paid_at = datetime.now(timezone.utc)
-    folio = normalize_sale_folio(None)
+    folio = normalize_sale_folio(operation_folio)
     ensure_unique_sale_folio(db, empresa.id, folio)
     sale = Venta(
         empresa_id=empresa.id,

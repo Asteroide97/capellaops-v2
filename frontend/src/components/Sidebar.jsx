@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { specialistPages } from "../lib/staffOperations";
 import { useAuth } from "../auth/AuthContext";
 import { inventoryModuleIcon, inventoryNavItems } from "../pages/inventory/navigation";
 import { isPmPath, pmModuleIcon, pmNavItems, resolvePmNavKey } from "../pages/pm/navigation";
@@ -51,9 +52,9 @@ function NavLabel({ icon, label, child = false }) {
 
 
 export default function Sidebar() {
-  const { empresa, membership, modules, user } = useAuth();
+  const { empresa, permissions, modules, impersonation } = useAuth();
   const location = useLocation();
-  const canManageCompanyUsers = user?.is_superadmin || ["owner", "admin"].includes(String(membership?.role ?? "").toLowerCase());
+  const canManageCompanyUsers = permissions.includes("users.manage");
   const [inventoryExpanded, setInventoryExpanded] = useState(location.pathname.startsWith("/inventario"));
   const [pmExpanded, setPmExpanded] = useState(isPmPath(location.pathname));
   const [posExpanded, setPosExpanded] = useState(location.pathname.startsWith("/pos"));
@@ -83,11 +84,13 @@ export default function Sidebar() {
     }
   }, [location.pathname]);
 
-  const canAccessBillingQueue = user?.is_superadmin || ["owner", "admin"].includes(String(membership?.role ?? "").toLowerCase());
+  const canAccessBillingQueue = permissions.includes("billing.queue");
 
   const visibleModules = useMemo(
-    () => modules.filter((module) => module.visible_in_sidebar),
-    [modules],
+    () => modules.filter((module) => module.visible_in_sidebar && module.enabled &&
+        (module.name === "superadmin" ? !impersonation : module.name === "billing_pending"
+          ? canAccessBillingQueue : permissions.includes(module.name + ".manage"))),
+    [modules, permissions, impersonation, canAccessBillingQueue],
   );
 
   return (
@@ -105,6 +108,19 @@ export default function Sidebar() {
           <NavLabel icon={LayoutDashboard} label="Dashboard" />
         </NavLink>
 
+        {permissions.includes("stock.read") && (
+          <NavLink end className={getNavClass} to="/operacion"><NavLabel icon={inventoryModuleIcon} label="Existencias" /></NavLink>
+        )}
+        {permissions.includes("stock.receive") && (
+          <NavLink className={getNavClass} to="/operacion/recepcion"><NavLabel icon={ReceiptText} label="Recibir compras" /></NavLink>
+        )}
+        {permissions.includes("pos.sell") && (
+          <NavLink className={getNavClass} to="/operacion/venta"><NavLabel icon={posModuleIcon} label="Vender" /></NavLink>
+        )}
+        {specialistPages.filter(page => permissions.includes(page.permission)).map(page =>
+          <NavLink key={page.path} className={getNavClass} to={page.path}>
+            <NavLabel icon={({ buying: ReceiptText, report: BarChart3, commercial: Users, projects: FolderKanban })[page.resource]} label={page.name} />
+          </NavLink>)}
         {visibleModules.map((module) => {
           const moduleIcon = moduleIconMap[module.name];
 
@@ -129,7 +145,7 @@ export default function Sidebar() {
 
                 {inventoryExpanded ? (
                   <div className="nav-children">
-                    {inventoryNavItems.map((item) => (
+                    {inventoryNavItems.filter((item) => item.key !== "proyectos" || permissions.includes("pm.manage")).map((item) => (
                       <NavLink
                         className={({ isActive }) => (isActive ? "nav-child nav-child-active" : "nav-child")}
                         key={item.key}
@@ -165,7 +181,7 @@ export default function Sidebar() {
 
                 {posExpanded ? (
                   <div className="nav-children">
-                    {posNavItems.map((item) => {
+                    {posNavItems.filter((item) => item.key !== "invoicing" || canAccessBillingQueue).map((item) => {
                       const isActive = isPosActive && currentPosView === item.view;
                       return (
                         <Link
@@ -246,6 +262,7 @@ export default function Sidebar() {
           );
         })}
 
+        {permissions.includes("company.read") && (
         <div className="nav-group">
           <button
             className={`nav-item nav-toggle ${location.pathname.startsWith("/empresa") ? "active" : ""}`}
@@ -280,6 +297,7 @@ export default function Sidebar() {
             </div>
           ) : null}
         </div>
+        )}
       </nav>
     </aside>
   );

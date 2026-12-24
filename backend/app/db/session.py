@@ -23,3 +23,18 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+def reserve_sqlite_writer(db: Session) -> None:
+    """Lock before reading balances in short SQLite write operations.
+
+    SQLite ignores SELECT FOR UPDATE. Its default driver can run SELECT
+    outside a transaction, allowing two callers to compute stale balances.
+    Never commit here. The route owns commit/rollback and nested callers
+    must keep their existing transaction.
+    """
+    if db.get_bind().dialect.name != "sqlite":
+        return
+    connection = db.connection()
+    if not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")

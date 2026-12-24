@@ -25,6 +25,27 @@ class MaterialFeedbackTests(unittest.TestCase):
         return get_materials(context=self.context(company), db=self.db, limit=filters.pop('limit', 25),
                              offset=filters.pop('offset', 0), **filters)
 
+    def test_no_stock_matches_two_out_of_six_and_respects_query_and_company(self):
+        from decimal import Decimal
+        from app.models.inventory import Existencia, Material
+
+        for sku, quantity in (("M2", 5), ("M3", 1), ("M4", 11), ("M5", 0), ("M6", None)):
+            item = Material(empresa_id=self.company.id, sku=sku, nombre=sku, unidad="pieza")
+            self.db.add(item)
+            self.db.flush()
+            if quantity is not None:
+                self.db.add(Existencia(empresa_id=self.company.id, material_id=item.id,
+                                       almacen_id=self.warehouse.id, cantidad=Decimal(quantity)))
+        self.db.add(Material(empresa_id=self.other.id, sku="M7", nombre="Other", unidad="pieza"))
+        self.db.commit()
+        self.assertEqual(self.listing().total, 6)
+        empty = self.listing(sin_stock=True)
+        self.assertEqual({item.sku for item in empty.items}, {"M5", "M6"})
+        self.assertEqual(empty.registered_total, 6)
+        self.assertEqual(self.listing(sin_stock=False).total, 4)
+        self.assertEqual(self.listing(sin_stock=True, q="M1").total, 0)
+        self.assertEqual(self.listing(sin_stock=True, q="M5").total, 1)
+
     def test_global_registered_total_is_independent_of_filters_pages_and_active_state(self):
         self.create('MATCH-1')
         self.create('MATCH-2')

@@ -78,6 +78,7 @@ export default function LoginPage() {
   const [resetForm, setResetForm] = useState(buildInitialResetForm());
   const [resetStep, setResetStep] = useState(1);
   const [resetToken, setResetToken] = useState("");
+  const [companies, setCompanies] = useState([]);
   const [loginError, setLoginError] = useState("");
   const [loginSuccess, setLoginSuccess] = useState("");
   const [resetError, setResetError] = useState("");
@@ -108,13 +109,20 @@ export default function LoginPage() {
       });
       navigate("/");
     } catch (submitError) {
-      setLoginError(submitError.message);
+      if (submitError.detail?.code === "select_company" && Array.isArray(submitError.detail.companies)) {
+        setCompanies(submitError.detail.companies);
+        setForm(current => ({ ...current, empresa_id: "" }));
+      } else {
+        setLoginError(submitError.message);
+      }
     } finally {
       setLoginLoading(false);
     }
   }
 
   function openResetFlow() {
+    setCompanies([]);
+    setForm(current => ({ ...current, password: "", empresa_id: "" }));
     setView("reset");
     setResetStep(1);
     setResetToken("");
@@ -252,7 +260,7 @@ export default function LoginPage() {
             Correo
             <input
               autoComplete="email"
-              onChange={(event) => setForm({ ...form, email: event.target.value })}
+              disabled={loginLoading} onChange={event => { setCompanies([]); setForm({ ...form, email: event.target.value, empresa_id: "" }); }}
               required
               type="email"
               value={form.email}
@@ -264,23 +272,23 @@ export default function LoginPage() {
             <input
               autoComplete="current-password"
               minLength={8}
-              onChange={(event) => setForm({ ...form, password: event.target.value })}
+              disabled={loginLoading} onChange={event => { setCompanies([]); setForm({ ...form, password: event.target.value, empresa_id: "" }); }}
               required
               type="password"
               value={form.password}
             />
           </label>
 
-          <label>
-            Empresa (opcional)
-            <input
-              onChange={(event) => setForm({ ...form, empresa_id: event.target.value })}
-              placeholder="Solo si tienes acceso a varias empresas"
-              type="text"
-              value={form.empresa_id}
-            />
-            <span className="field-hint">Normalmente puedes dejar este campo vacio.</span>
-          </label>
+            {companies.length > 0 && (
+              <label>
+                Selecciona la empresa
+                <select required value={form.empresa_id} disabled={loginLoading}
+                  onChange={event => setForm({ ...form, empresa_id: event.target.value })}>
+                  <option value="">Elige una empresa</option>
+                  {companies.map(item => <option value={item.id} key={item.id}>{item.name} · {item.slug}</option>)}
+                </select>
+              </label>
+            )}
 
           <div className="auth-inline-actions">
             <button className="link-button auth-inline-link" onClick={openResetFlow} type="button">

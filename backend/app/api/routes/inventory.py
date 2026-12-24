@@ -8,7 +8,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, get_tenant_context
-from app.db.session import get_db
+from app.services.access import require_permission
+from app.db.session import get_db, reserve_sqlite_writer
 from app.models import AuditLog
 from app.models.inventory import Almacen, Material
 from app.models.procurement import Proveedor
@@ -111,11 +112,13 @@ T = TypeVar("T")
 
 def get_inventory_context(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
     validate_inventory_access(context.user, context.empresa)
+    require_permission(context, "inventory.manage")
     return context
 
 
 def run_inventory_write(db: Session, action: str, operation: Callable[[], T]) -> T:
     try:
+        reserve_sqlite_writer(db)
         result = operation()
         db.commit()
         return result
@@ -820,6 +823,7 @@ def get_inventory_projects(
     context: TenantContext = Depends(get_inventory_context),
     db: Session = Depends(get_db),
 ) -> InventoryProjectListResponse:
+    require_permission(context, "pm.manage")
     total, items = list_inventory_projects(
         db,
         context.empresa.id,
@@ -836,6 +840,7 @@ def get_inventory_project_materials_endpoint(
     context: TenantContext = Depends(get_inventory_context),
     db: Session = Depends(get_db),
 ) -> InventoryProjectMaterialsResponse:
+    require_permission(context, "pm.manage")
     return get_inventory_project_materials(db, empresa_id=context.empresa.id, project_id=project_id)
 
 
@@ -847,6 +852,7 @@ def get_inventory_project_movements_endpoint(
     context: TenantContext = Depends(get_inventory_context),
     db: Session = Depends(get_db),
 ) -> MovementListResponse:
+    require_permission(context, "pm.manage")
     total, items = get_inventory_project_movements(
         db,
         empresa_id=context.empresa.id,

@@ -1,11 +1,18 @@
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.schemas.common import CompanyLimitsSummary
 
 
+class WarehouseChoice(BaseModel):
+    id: str
+    nombre: str
+    codigo: str
+
+
 class CompanyUserItem(BaseModel):
+    warehouse_ids: list[str] = Field(default_factory=list)
     id: str
     kind: str
     usuario_id: str | None = None
@@ -20,6 +27,8 @@ class CompanyUserItem(BaseModel):
 
 
 class CompanyUsersListResponse(BaseModel):
+    warehouses: list[WarehouseChoice] = Field(default_factory=list)
+    assignable_roles: list[str] = Field(default_factory=list)
     empresa_id: str
     empresa_nombre: str
     plan_code: str
@@ -28,6 +37,8 @@ class CompanyUsersListResponse(BaseModel):
 
 
 class CompanyUserInviteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    warehouse_ids: list[str] = Field(default_factory=list, max_length=500)
     email: EmailStr
     full_name: str | None = Field(default=None, max_length=160)
     role: str = Field(default="user", min_length=4, max_length=40)
@@ -41,6 +52,8 @@ class CompanyUserInviteResponse(BaseModel):
 
 
 class CompanyUserUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    warehouse_ids: list[str] | None = Field(default=None, max_length=500)
     role: str | None = Field(default=None, min_length=4, max_length=40)
     is_active: bool | None = None
 

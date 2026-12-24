@@ -1,3 +1,4 @@
+import InvitationEntry from "../components/InvitationEntry";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -46,7 +47,9 @@ export default function FirstWarehouseSetupPage() {
 
   return (
     <div className="screen-center">
-      <form className="auth-card setup-card" onSubmit={handleSubmit}>
+      <div className="auth-card setup-card">
+        <InvitationEntry />
+        <form onSubmit={handleSubmit} className="inventory-modal-form">
         <div>
           <p className="eyebrow">Setup inicial</p>
           <h2>Configura tu primer almacen</h2>
@@ -116,7 +119,8 @@ export default function FirstWarehouseSetupPage() {
         <button className="primary-button" disabled={loading || isWarehouseLimitReached} type="submit">
           {loading ? "Creando..." : "Crear almacen y continuar"}
         </button>
-      </form>
+        </form>
+      </div>
     </div>
   );
 }

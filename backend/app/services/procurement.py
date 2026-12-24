@@ -859,13 +859,15 @@ def get_material_stock_total(db: Session, empresa_id: str, material_id: str) -> 
     return Decimal(total or ZERO)
 
 
-def get_pending_requisition_for_material(db: Session, empresa_id: str, material_id: str) -> Requisicion | None:
+def get_pending_requisition_for_material(db: Session, empresa_id: str, material_id: str,
+                                         *, warehouse_id: str | None = None) -> Requisicion | None:
     return db.scalar(
         select(Requisicion)
         .join(RequisicionDetalle, RequisicionDetalle.requisicion_id == Requisicion.id)
         .where(
             Requisicion.empresa_id == empresa_id,
             RequisicionDetalle.material_id == material_id,
+            Requisicion.almacen_solicitante_id == warehouse_id if warehouse_id else True,
             Requisicion.estatus.in_(["borrador", "enviada", "aprobada", "parcial", "convertida_a_oc"]),
         )
         .order_by(desc(Requisicion.created_at), desc(Requisicion.id))
@@ -1784,7 +1786,8 @@ def get_purchase_order_for_company(
         OrdenCompra.empresa_id == empresa_id,
     )
     if for_update:
-        query = query.with_for_update()
+        query = (query.with_hint(OrdenCompra, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+                 .with_for_update().execution_options(populate_existing=True))
     order = db.scalar(query)
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orden de compra no encontrada.")

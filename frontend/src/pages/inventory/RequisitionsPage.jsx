@@ -267,7 +267,7 @@ function formatCompactNumber(value) {
 export default function RequisitionsPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { token, empresaId, membership } = useAuth();
+  const { token, empresaId, membership, permissions } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -325,6 +325,7 @@ export default function RequisitionsPage() {
     setSuppliers(supplierResponse.items ?? []);
     setWarehouses(warehouseResponse.items ?? []);
 
+    if (!permissions.includes("pm.manage")) return;
     try {
       const projectResponse = await listPmProjects({
         token,

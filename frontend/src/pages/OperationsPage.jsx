@@ -1,0 +1,262 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { apiRequest } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { checkout, lineCents, money, units } from "../lib/staffOperations";
+import "./operations.css";
+
+const quantity = value => Number(value).toLocaleString("es-MX", { maximumFractionDigits: 4 });
+const prices = value => Number(value).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 4 });
+const labels = { stock: "Existencias", sale: "Venta de catálogo", receive: "Recepción de compras" };
+
+function Ticket({ ticket, onClose }) {
+  return (
+    <article className="ops-panel ops-ticket" aria-label="Ticket de venta">
+      <p className="eyebrow">Venta registrada</p>
+      <h2>{ticket.empresa}</h2>
+      <p>{ticket.almacen} · {ticket.folio} · {new Date(ticket.fecha).toLocaleString("es-MX")}</p>
+      {ticket.productos.map((row, i) => (
+        <div className="ops-between" key={i}>
+          <span>{row.nombre} · {quantity(row.cantidad)} × {prices(row.precio_unitario)}</span>
+          <strong>{prices(row.total_linea)}</strong>
+        </div>
+      ))}
+      <h3>Total {prices(ticket.total)}</h3>
+      <p>{ticket.metodo_pago} · Recibido {prices(ticket.monto_recibido)} · Cambio {prices(ticket.cambio ?? 0)}</p>
+      <div className="ops-actions">
+        <button type="button" onClick={() => window.print()}>Imprimir ticket</button>
+        <button className="ops-secondary" type="button" onClick={onClose}>Nueva venta</button>
+      </div>
+    </article>
+  );
+}
+
+export default function OperationsPage({ mode }) {
+  const { token, empresaId, permissions, user } = useAuth();
+  return <Workspace key={[mode, empresaId, user?.id, permissions.join(",")].join(":")}
+    mode={mode} token={token} empresaId={empresaId} permissions={permissions} />;
+}
+
+function Workspace({ mode, token, empresaId, permissions }) {
+  const selling = mode === "sale";
+  const receiving = mode === "receive";
+  const requesting = mode === "stock" && permissions.includes("stock.request");
+  const [locations, setLocations] = useState(null);
+  const [warehouse, setWarehouse] = useState("");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState(null);
+  const [version, reload] = useState(0);
+  const [selected, select] = useState(null);
+  const [amount, setAmount] = useState("");
+  const [cart, setCart] = useState([]);
+  const [method, setMethod] = useState("efectivo");
+  const [received, setReceived] = useState("");
+  const [ticket, setTicket] = useState(null);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const lock = useRef(false);
+  const operation = useRef(null);
+  const shift = page?.turno_id;
+  const preview = checkout(cart, method, received, warehouse, shift);
+  const disabled = busy || uncertain;
+
+  useEffect(() => {
+    if (warehouse) return;
+    let current = true;
+    apiRequest("/operations/warehouses", { token, empresaId }).then(rows => {
+      if (current) {
+        setLocations(rows);
+        setWarehouse(rows[0]?.id || "");
+      }
+    }).catch(err => { if (current) setError(err.message); });
+    return () => { current = false; };
+  }, [token, empresaId, warehouse, version]);
+
+  useEffect(() => {
+    if (!warehouse) return;
+    let current = true;
+    const args = new URLSearchParams({ almacen_id: warehouse, q: query, offset });
+    setPage(null);
+    apiRequest("/operations/" + (receiving ? "pending" : "stock") + "?" + args, { token, empresaId })
+      .then(data => { if (current) setPage(data); })
+      .catch(err => { if (current) setError(err.message); });
+    return () => { current = false; };
+  }, [token, empresaId, warehouse, query, offset, receiving, version]);
+
+  function refresh() {
+    setPage(null);
+    setError("");
+    select(null);
+    setOffset(0);
+    reload(n => n + 1);
+  }
+
+  function clearCart() {
+    setCart([]);
+    setReceived("");
+    setMethod("efectivo");
+  }
+
+  async function send(path, body) {
+    if (disabled || lock.current || !body) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      if (selling) {
+        operation.current ??= crypto.randomUUID();
+        body = { ...body, operacion_id: operation.current };
+      }
+      const result = await apiRequest("/operations/" + path, { token, empresaId, method: "POST", body });
+      if (selling) {
+        operation.current = null;
+        setTicket(result);
+        clearCart();
+      } else {
+        setSuccess((receiving ? "Recepción registrada en " : "Solicitud enviada con folio ") + result.folio + ".");
+      }
+      refresh();
+    } catch (err) {
+      if (!err.status || err.status >= 500) {
+        setUncertain(true);
+        const ref = operation.current ? "VTA-" + operation.current.replaceAll("-", "").toUpperCase() : selected?.folio;
+        setError("No se pudo confirmar el registro. Pide al administrador que revise la operación antes de repetirla." +
+          (ref ? " Folio " + ref : ""));
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function submitQuantity(e) {
+    e.preventDefault();
+    if (!selected || !units(amount)) return;
+    if (receiving) {
+      send("pending/" + encodeURIComponent(selected.orden_id) + "/receive", {
+        almacen_id: warehouse, detalle_id: selected.id, cantidad: amount, pendiente_visto: selected.pendiente,
+      });
+    } else if (requesting) {
+      send("requests", { almacen_id: warehouse, material_id: selected.id, cantidad: amount });
+    }
+  }
+
+  if (ticket) return <section className="staff-ops"><Ticket ticket={ticket} onClose={() => setTicket(null)} /></section>;
+  return (
+    <section className="staff-ops">
+      <header className="ops-between">
+        <div>
+          <p className="eyebrow">{requesting || receiving ? "Almacén" : "Operación"}</p>
+          <h2>{labels[mode]}</h2>
+          <p>{receiving ? "Comprueba las unidades recibidas contra la orden emitida." :
+            selling ? "Registra el pago realizado en mostrador. El precio viene del catálogo." :
+            requesting ? "Consulta materiales y envía solicitudes para aprobación." : "Busca por nombre, SKU o código de barras."}</p>
+        </div>
+        {mode !== "stock" && <Link to="/operacion">Ver existencias</Link>}
+        {mode === "stock" && permissions.includes("pos.sell") && <Link to="/operacion/venta">Vender</Link>}
+        {mode === "stock" && permissions.includes("stock.receive") && <Link to="/operacion/recepcion">Recibir compras</Link>}
+      </header>
+      {success && <div className="ops-note" role="status">{success}</div>}
+      {error && <div className="ops-note ops-error" role="alert">{error}</div>}
+      {locations?.length === 0 && <p>No tienes almacenes activos asignados. Solicita acceso al administrador.</p>}
+      {!warehouse && !locations && !error && <p role="status">Cargando almacenes…</p>}
+      {!warehouse && error && <button type="button" onClick={refresh}>Reintentar consulta</button>}
+      {warehouse && (
+        <fieldset className="ops-body" disabled={disabled}>
+          <div className="ops-panel">
+            <form className="ops-actions" onSubmit={e => { e.preventDefault(); setQuery(search.trim()); refresh(); }}>
+              <label>Almacén
+                <select value={warehouse} disabled={!!cart.length} onChange={e => {
+                  setWarehouse(e.target.value); setSuccess(""); refresh();
+                }}>
+                  {locations.map(row => <option key={row.id} value={row.id}>{row.codigo} · {row.nombre}</option>)}
+                </select>
+              </label>
+              <label>Buscar
+                <input type="search" placeholder={receiving ? "Folio, nombre o SKU" : "Nombre, SKU o código"} value={search}
+                  onChange={e => setSearch(e.target.value)} />
+              </label>
+              <button type="submit">Buscar</button>
+              <button type="button" className="ops-secondary" onClick={() => { setSearch(""); setQuery(""); refresh(); }}>Actualizar</button>
+            </form>
+            {selling && page && !shift && <p className="ops-note">Se necesita un turno abierto. Pide al administrador que abra caja y pulsa Actualizar.</p>}
+            {!page && !error && <p role="status">Consultando…</p>}
+            {page?.items.length === 0 && <p>{receiving ? "No hay recepciones pendientes para esta búsqueda." : "Sin resultados en este almacén."}</p>}
+            {page?.items.map(item => (
+              <article key={item.id} className="ops-item">
+                <div className="ops-between">
+                  <div>
+                    <strong>{item.nombre}</strong>
+                    <p>{item.folio && item.folio + " · "}{item.sku}{item.precio != null && " · " + prices(item.precio)}</p>
+                  </div>
+                  <span>{receiving ? "Pendiente " : "Disponible "}{quantity(receiving ? item.pendiente : item.existencia)} {item.unidad}</span>
+                  {selling && <button type="button" disabled={!shift || !units(item.precio) || !units(item.existencia) || cart.length >= 100 || cart.some(row => row.id === item.id)}
+                    onClick={() => setCart([...cart, { ...item, cantidad: Number(item.existencia) < 1 ? String(item.existencia) : "1" }])}>
+                    {cart.some(row => row.id === item.id) ? "Agregado" : "Agregar"}
+                  </button>}
+                  {(receiving || requesting) && <button type="button" className="ops-secondary"
+                    onClick={() => { select(item); setAmount(""); setError(""); setSuccess(""); }}>
+                    {receiving ? "Recibir" : "Solicitar"}
+                  </button>}
+                </div>
+                {selected?.id === item.id && (
+                  <form className="ops-actions ops-line" onSubmit={submitQuantity}>
+                    <label>{receiving ? "Cantidad recibida" : "Cantidad solicitada"}
+                      <input required type="number" min="0.0001" max={receiving ? item.pendiente : undefined} step="0.0001"
+                        value={amount} onChange={e => setAmount(e.target.value)} inputMode="decimal" />
+                    </label>
+                    <button type="submit" disabled={!units(amount)}>{receiving ? "Confirmar recepción" : "Enviar solicitud"}</button>
+                    <button type="button" className="ops-secondary" onClick={() => select(null)}>Cancelar</button>
+                  </form>
+                )}
+              </article>
+            ))}
+            {(offset > 0 || page?.more) && <div className="ops-between">
+              <button type="button" disabled={!offset} onClick={() => { select(null); setOffset(offset - 25); }}>Anterior</button>
+              <span>Página {1 + offset / 25}</span>
+              <button type="button" disabled={!page?.more} onClick={() => { select(null); setOffset(offset + 25); }}>Siguiente</button>
+            </div>}
+          </div>
+          {selling && <form className="ops-panel ops-basket" onSubmit={e => { e.preventDefault(); send("sales", preview?.payload); }}>
+            <div className="ops-between"><h3>Venta actual</h3>
+              {cart.length > 0 && <button type="button" className="ops-secondary" onClick={clearCart}>Vaciar</button>}
+            </div>
+            {!cart.length && <p>Agrega artículos para comenzar.</p>}
+            {cart.map(item => (
+              <div className="ops-item" key={item.id}>
+                <strong>{item.nombre} · {prices(item.precio)}</strong>
+                <div className="ops-actions">
+                  <label>Cantidad en {item.unidad}
+                    <input required type="number" step="0.0001" min="0.0001" max={item.existencia} inputMode="decimal"
+                      value={item.cantidad} onChange={e => setCart(cart.map(row => row.id === item.id ? { ...row, cantidad: e.target.value } : row))} />
+                  </label>
+                  <button type="button" className="ops-secondary" onClick={() => setCart(cart.filter(row => row.id !== item.id))}>Quitar</button>
+                </div>
+                {lineCents(item) == null ? <p className="ops-error">Revisa existencias y cantidad. El importe debe quedar en centavos.</p> : <p>{money(lineCents(item))}</p>}
+              </div>
+            ))}
+            {!!cart.length && <>
+              <h3>Total {money(preview?.total)} MXN</h3>
+              <label>Pago recibido
+                <select value={method} onChange={e => { setMethod(e.target.value); setReceived(""); }}>
+                  <option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="transferencia">Transferencia</option>
+                </select>
+              </label>
+              {method === "efectivo" ? <><label>Importe recibido
+                <input required type="number" min="0.01" step="0.01" inputMode="decimal" value={received} onChange={e => setReceived(e.target.value)} />
+              </label><p>Cambio {money(preview?.change)}</p></> : <p>Verifica el pago en tu terminal o banco antes de registrarlo.</p>}
+              <button disabled={!preview?.payload} type="submit">{busy ? "Registrando…" : "Confirmar pago recibido"}</button>
+            </>}
+          </form>}
+        </fieldset>
+      )}
+    </section>
+  );
+}

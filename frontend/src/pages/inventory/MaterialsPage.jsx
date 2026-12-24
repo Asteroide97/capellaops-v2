@@ -1,5 +1,13 @@
 ﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import {
+  createMaterialReads,
+  hasMaterialConditions,
+  materialQuery,
+  materialQuickFilters,
+  readMaterialQuery,
+  toggleMaterialFilter,
+} from "./materialFilters";
 
 import { useAuth } from "../../auth/AuthContext";
 import { getMaterialStockRangeError, MATERIAL_STOCK_RANGE_ERROR } from "./materialStockRange";
@@ -83,18 +91,6 @@ const MATERIAL_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const MATERIAL_IMAGE_ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 
-function buildFiltersFromSearchParams(searchParams) {
-  return {
-    ...baseFilters,
-    q: searchParams.get("q") ?? "",
-    stock_bajo: searchParams.get("stock_bajo") ?? "",
-    sin_stock: searchParams.get("sin_stock") ?? "",
-    sin_precio_venta: searchParams.get("sin_precio_venta") ?? "",
-    sin_costo: searchParams.get("sin_costo") ?? "",
-  };
-}
-
-
 function downloadCsv(filename, rows) {
   const content = rows
     .map((row) =>
@@ -117,7 +113,10 @@ function downloadCsv(filename, rows) {
 export default function MaterialsPage() {
   const { token, empresaId, empresa } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const urlFilters = useMemo(() => buildFiltersFromSearchParams(searchParams), [searchParams]);
+  const urlFilters = useMemo(() => readMaterialQuery(searchParams, baseFilters), [searchParams]);
+  const reads = useRef(null);
+  if (!reads.current) reads.current = createMaterialReads();
+  const [listState, setListState] = useState("loading");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -161,27 +160,37 @@ export default function MaterialsPage() {
   }
 
   async function loadMaterialsPage(nextFilters = filters) {
-    const response = await getMaterials({
-      token,
-      empresaId,
-      filters: {
-        ...nextFilters,
-        activo: parseBooleanFilter(nextFilters.activo),
-        stock_bajo: parseBooleanFilter(nextFilters.stock_bajo),
-        sin_stock: parseBooleanFilter(nextFilters.sin_stock),
-        sin_precio_venta: parseBooleanFilter(nextFilters.sin_precio_venta),
-        sin_costo: parseBooleanFilter(nextFilters.sin_costo),
-      },
-    });
+    const current = reads.current.start();
+    setListState("loading");
+    try {
+      const response = await getMaterials({
+        token,
+        empresaId,
+        filters: {
+          ...nextFilters,
+          activo: parseBooleanFilter(nextFilters.activo),
+          stock_bajo: parseBooleanFilter(nextFilters.stock_bajo),
+          sin_stock: parseBooleanFilter(nextFilters.sin_stock),
+          sin_precio_venta: parseBooleanFilter(nextFilters.sin_precio_venta),
+          sin_costo: parseBooleanFilter(nextFilters.sin_costo),
+        },
+      });
 
-    setMaterials(response.items);
-    setRegisteredSkuCount({empresaId, total: getRegisteredMaterialTotal(response)});
-    setMeta({
-      total: response.total,
-      limit: response.limit,
-      offset: response.offset,
-    });
-    setSelectedIds([]);
+      if (!current()) return;
+      setMaterials(response.items);
+      setRegisteredSkuCount({empresaId, total: getRegisteredMaterialTotal(response)});
+      setMeta({
+        total: response.total,
+        limit: response.limit,
+        offset: response.offset,
+      });
+      setSelectedIds([]);
+      setListState("ready");
+    } catch (requestError) {
+      if (!current()) return;
+      setListState("error");
+      throw requestError;
+    }
   }
 
   function revokePreviewUrl(url) {
@@ -253,29 +262,15 @@ export default function MaterialsPage() {
   }
 
   function syncQuery(nextFilters) {
-    const nextParams = new URLSearchParams();
-    if (nextFilters.q) {
-      nextParams.set("q", nextFilters.q);
-    }
-    if (nextFilters.stock_bajo) {
-      nextParams.set("stock_bajo", nextFilters.stock_bajo);
-    }
-    if (nextFilters.sin_stock) {
-      nextParams.set("sin_stock", nextFilters.sin_stock);
-    }
-    if (nextFilters.sin_precio_venta) {
-      nextParams.set("sin_precio_venta", nextFilters.sin_precio_venta);
-    }
-    if (nextFilters.sin_costo) {
-      nextParams.set("sin_costo", nextFilters.sin_costo);
-    }
-    setSearchParams(nextParams);
+    const nextParams = materialQuery(nextFilters);
+    if (nextParams.toString() !== searchParams.toString()) setSearchParams(nextParams);
   }
 
   function applyLookupResult(material, code) {
     const nextFilters = { ...filters, q: code, offset: 0 };
     setFilters(nextFilters);
     syncQuery(nextFilters);
+    setListState("ready");
     setMaterials([material]);
     setMeta({
       total: 1,
@@ -302,15 +297,19 @@ export default function MaterialsPage() {
     setSuccess("");
     setNotice("");
 
-    if (!query) {
+    if (!query || hasMaterialConditions(nextFilters)) {
       await applyFilters(nextFilters);
       return;
     }
 
+    const current = reads.current.start();
+    setListState("loading");
     try {
       const response = await lookupExactMaterial(query);
-      applyLookupResult(response.material, query);
+      if (current()) applyLookupResult(response.material, query);
     } catch (requestError) {
+      if (!current()) return;
+      setListState("error");
       if (requestError.status === 404) {
         await applyFilters(nextFilters);
         return;
@@ -329,10 +328,22 @@ export default function MaterialsPage() {
     setError("");
     setSuccess("");
     setNotice("");
+    if (hasMaterialConditions(filters)) {
+      try {
+        await applyFilters({ ...filters, q: query, offset: 0 });
+      } catch {
+        setError(MATERIALS_LOAD_ERROR);
+      }
+      return;
+    }
+    const current = reads.current.start();
+    setListState("loading");
     try {
       const response = await lookupExactMaterial(query);
-      applyLookupResult(response.material, query);
+      if (current()) applyLookupResult(response.material, query);
     } catch (requestError) {
+      if (!current()) return;
+      setListState("error");
       setError(requestError.message || "No se encontró ningún material con ese SKU o código de barras.");
     }
   }
@@ -343,6 +354,8 @@ export default function MaterialsPage() {
   }
 
   async function applyFilters(nextFilters) {
+    setError("");
+    setNotice("");
     setFilters(nextFilters);
     syncQuery(nextFilters);
     await loadMaterialsPage(nextFilters);
@@ -366,29 +379,16 @@ export default function MaterialsPage() {
     }
 
     bootstrap();
+    return () => reads.current.reset();
   }, [token, empresaId]);
 
   useEffect(() => () => revokePreviewUrl(selectedImagePreviewUrl), [selectedImagePreviewUrl]);
 
   useEffect(() => {
-    const nextFilters = { ...filters, ...urlFilters, offset: 0 };
-    const currentComparable = JSON.stringify({
-      q: filters.q,
-      stock_bajo: filters.stock_bajo,
-      sin_stock: filters.sin_stock,
-      sin_precio_venta: filters.sin_precio_venta,
-      sin_costo: filters.sin_costo,
-    });
-    const nextComparable = JSON.stringify({
-      q: nextFilters.q,
-      stock_bajo: nextFilters.stock_bajo,
-      sin_stock: nextFilters.sin_stock,
-      sin_precio_venta: nextFilters.sin_precio_venta,
-      sin_costo: nextFilters.sin_costo,
-    });
-    if (currentComparable === nextComparable) {
-      return;
-    }
+    if (materialQuery(filters).toString() === materialQuery(urlFilters).toString()) return;
+    const nextFilters = { ...urlFilters, offset: 0 };
+    setError("");
+    setNotice("");
     setFilters(nextFilters);
     loadMaterialsPage(nextFilters).catch(() => {
       setError(MATERIALS_LOAD_ERROR);
@@ -615,13 +615,13 @@ export default function MaterialsPage() {
         actions={
           <>
             <ActionButton
-              onClick={() => setNotice("Importación backend Excel/CSV pendiente.")}
+              onClick={() => setNotice("La importación de Excel y CSV aún no está disponible.")}
               size="sm"
               type="button"
             >
               Importar Excel/CSV
             </ActionButton>
-            <ActionButton onClick={exportCurrentView} size="sm" type="button">
+            <ActionButton disabled={listState !== "ready"} onClick={exportCurrentView} size="sm" type="button">
               Exportar CSV
             </ActionButton>
             <ActionButton onClick={openCreateModal} size="sm" tone="primary" type="button">
@@ -634,8 +634,8 @@ export default function MaterialsPage() {
           <>
             <StatusBadge tone="info">{planLabel}</StatusBadge>
             <span className="table-note">{skuMeta}</span>
-            <span className="table-note">Resultados: {meta.total}</span>
-            {selectedCount > 0 ? <span className="table-note">{selectedCount} seleccionados</span> : null}
+            {listState === "ready" ? <span className="table-note">Resultados: {meta.total}</span> : null}
+            {listState === "ready" && selectedCount > 0 ? <span className="table-note">{selectedCount} seleccionados</span> : null}
           </>
         }
         subtitle="Gestión y control de stock"
@@ -687,69 +687,31 @@ export default function MaterialsPage() {
           />
 
           <div className="inventory-actions inventory-actions-wrap">
-            <ActionButton
-              active={filters.stock_bajo === "true"}
-              onClick={() =>
-                setFilters((current) => ({
-                  ...current,
-                  stock_bajo: current.stock_bajo === "true" ? "" : "true",
-                  offset: 0,
-                }))
-              }
-              size="sm"
-              type="button"
-            >
-              Mostrar Bajo Stock
-            </ActionButton>
-            <ActionButton
-              active={filters.sin_stock === "true"}
-              onClick={() =>
-                setFilters((current) => ({
-                  ...current,
-                  sin_stock: current.sin_stock === "true" ? "" : "true",
-                  offset: 0,
-                }))
-              }
-              size="sm"
-              type="button"
-            >
-              Sin stock
-            </ActionButton>
-            <ActionButton
-              active={filters.sin_precio_venta === "true"}
-              onClick={() =>
-                setFilters((current) => ({
-                  ...current,
-                  sin_precio_venta: current.sin_precio_venta === "true" ? "" : "true",
-                  offset: 0,
-                }))
-              }
-              size="sm"
-              type="button"
-            >
-              Sin precio de venta
-            </ActionButton>
-            <ActionButton
-              active={filters.sin_costo === "true"}
-              onClick={() =>
-                setFilters((current) => ({
-                  ...current,
-                  sin_costo: current.sin_costo === "true" ? "" : "true",
-                  offset: 0,
-                }))
-              }
-              size="sm"
-              type="button"
-            >
-              Sin costo
-            </ActionButton>
+            {materialQuickFilters.map(({ key, label }) => (
+              <ActionButton
+                key={key}
+                active={filters[key] === "true"}
+                aria-pressed={filters[key] === "true"}
+                onClick={async () => {
+                  try {
+                    await applyFilters(toggleMaterialFilter(filters, key));
+                  } catch {
+                    setError(MATERIALS_LOAD_ERROR);
+                  }
+                }}
+                size="sm"
+                type="button"
+              >
+                {label}
+              </ActionButton>
+            ))}
             <ActionButton onClick={() => setShowAdvancedFilters((current) => !current)} size="sm" type="button">
               {showAdvancedFilters ? "Ocultar filtros" : "Filtros avanzados"}
             </ActionButton>
             <ActionButton
               onClick={async () => {
                 try {
-                  await loadMaterialsPage(filters);
+                  await applyFilters(filters);
                 } catch {
                   setError(MATERIALS_LOAD_ERROR);
                 }
@@ -885,6 +847,11 @@ export default function MaterialsPage() {
         ) : null}
       </FilterCard>
 
+      {listState === "loading" ? (
+        <p role="status" className="feature-note">Actualizando materiales…</p>
+      ) : listState === "error" ? (
+        <p role="alert" className="feature-note">No se pudo actualizar la lista. Vuelve a intentar con Actualizar.</p>
+      ) : (
       <DataCard
         actions={<ResultMeta label="materiales" loaded={materials.length} total={meta.total} />}
         subtitle="Catálogo conectado al stock real calculado desde existencias"
@@ -1016,6 +983,7 @@ export default function MaterialsPage() {
           </>
         )}
       </DataCard>
+      )}
 
       <ModalShell
         onClose={() => {
@@ -1384,7 +1352,3 @@ export default function MaterialsPage() {
     </div>
   );
 }
-
-
-
-

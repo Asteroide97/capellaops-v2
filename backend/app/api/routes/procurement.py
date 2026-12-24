@@ -7,7 +7,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, get_tenant_context
-from app.db.session import get_db
+from app.services.access import require_permission
+from app.db.session import get_db, reserve_sqlite_writer
 from app.schemas.procurement import (
     RequisitionApproveRequest,
     PurchaseOrderPendingReportResponse,
@@ -85,6 +86,7 @@ T = TypeVar("T")
 
 def get_inventory_context(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
     validate_inventory_access(context.user, context.empresa)
+    require_permission(context, "inventory.manage")
     return context
 
 
@@ -99,6 +101,7 @@ def ensure_inventory_requisition_manager(context: TenantContext, detail: str) ->
 
 def run_inventory_write(db: Session, action: str, operation: Callable[[], T]) -> T:
     try:
+        reserve_sqlite_writer(db)
         result = operation()
         db.commit()
         return result
@@ -360,6 +363,8 @@ def create_requisition_endpoint(
     context: TenantContext = Depends(get_inventory_context),
     db: Session = Depends(get_db),
 ) -> RequisitionResponse:
+    if payload.proyecto_id or payload.tarea_id or payload.partida_id:
+        require_permission(context, "pm.manage")
     return run_inventory_write(
         db,
         "create_requisition",
@@ -399,6 +404,8 @@ def update_requisition_endpoint(
     context: TenantContext = Depends(get_inventory_context),
     db: Session = Depends(get_db),
 ) -> RequisitionResponse:
+    if payload.proyecto_id or payload.tarea_id or payload.partida_id:
+        require_permission(context, "pm.manage")
     return run_inventory_write(
         db,
         "update_requisition",
@@ -595,6 +602,8 @@ def fulfill_requisition_endpoint(
     context: TenantContext = Depends(get_inventory_context),
     db: Session = Depends(get_db),
 ) -> RequisitionResponse:
+    if payload.proyecto_id:
+        require_permission(context, "pm.manage")
     ensure_inventory_requisition_manager(context, "No tienes permiso para surtir requisiciones.")
     get_warehouse_for_company(db, context.empresa.id, payload.almacen_id)
     return run_inventory_write(

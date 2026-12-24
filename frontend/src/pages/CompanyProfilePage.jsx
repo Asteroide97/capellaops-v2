@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Building2, ImagePlus, Trash2 } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
@@ -65,7 +65,7 @@ export default function CompanyProfilePage() {
   const fileInputRef = useRef(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { empresaId, membership, refreshSession, token, user } = useAuth();
+  const { empresaId, permissions, refreshSession, token } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -75,10 +75,7 @@ export default function CompanyProfilePage() {
   const [profile, setProfile] = useState(defaultProfile);
   const [logoPreviewUrl, setLogoPreviewUrl] = useState("");
 
-  const canEdit = useMemo(() => {
-    const role = String(membership?.role ?? "").toLowerCase();
-    return Boolean(user?.is_superadmin || role === "owner" || role === "admin");
-  }, [membership?.role, user?.is_superadmin]);
+  const canEdit = permissions.includes("company.edit");
 
   const showOnboardingBanner = searchParams.get("onboarding") === "1";
 
@@ -162,6 +159,7 @@ export default function CompanyProfilePage() {
   }
 
   async function handleLogoSelected(event) {
+    if (!canEdit) return;
     const file = event.target.files?.[0];
     event.target.value = "";
 

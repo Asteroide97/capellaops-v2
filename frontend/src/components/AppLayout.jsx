@@ -11,12 +11,12 @@ export default function AppLayout() {
     empresa,
     exitImpersonation,
     impersonation,
-    membership,
+    permissions,
     notice,
     logout,
     user,
   } = useAuth();
-  const canManageCompanyUsers = membership?.role === "owner" || membership?.role === "admin";
+  const canManageCompanyUsers = permissions.includes("users.manage");
 
   async function handleExitImpersonation() {
     try {

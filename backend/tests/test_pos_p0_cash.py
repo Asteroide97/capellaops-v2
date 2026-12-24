@@ -50,6 +50,37 @@ class PosCashRegressionTests(unittest.TestCase):
     def test_withdraw_exact_available(self):
         self.assertEqual(self.withdraw('11').efectivo_esperado, D('0'))
 
+    def test_fractional_remainder_exact_withdrawal_and_close(self):
+        self.assertEqual(self.withdraw('7.19').efectivo_esperado, D('3.81'))
+        with self.assertRaises(HTTPException) as error:
+            self.withdraw('3.82')
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.withdraw('3.81').efectivo_esperado, D('0'))
+        closed = self.call(pos.close_shift, warehouse_id=self.warehouse.id,
+                           efectivo_contado=D('0'), notas=None)
+        self.assertEqual(closed.diferencia, D('0'))
+        self.assertEqual(closed.retiros_manuales, D('11'))
+        self.assertEqual(len(self.db.scalars(select(PosTurnoCajaMovimiento)).all()), 3)
+
+    def test_four_decimal_remainder_rejects_extra_storage_unit(self):
+        self.assertEqual(self.withdraw('7.1901').efectivo_esperado, D('3.8099'))
+        with self.assertRaises(HTTPException) as error:
+            self.withdraw('3.8100')
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.withdraw('3.8099').efectivo_esperado, D('0'))
+        with self.assertRaises(HTTPException) as empty:
+            self.withdraw('0.0001')
+        self.assertEqual(empty.exception.status_code, 409)
+        self.assertEqual(self.db.get(PosTurnoCaja, self.shift.id).retiros_manuales, D('11'))
+
+    def test_fractional_remainder_after_cash_sales(self):
+        shift = self.db.get(PosTurnoCaja, self.shift.id)
+        shift.total_efectivo = D('0.25')
+        shift.total_ventas = D('0.25')
+        self.db.commit()
+        self.assertEqual(self.withdraw('7.44').efectivo_esperado, D('3.81'))
+        self.assertEqual(self.withdraw('3.81').efectivo_esperado, D('0'))
+
     def test_income_still_increases_available_cash(self):
         result = self.call(pos.add_shift_manual_movement, warehouse_id=self.warehouse.id,
                            movement_type='ingreso', amount=D('5'), reason='Synthetic income')
@@ -109,6 +140,13 @@ class PosCashRegressionTests(unittest.TestCase):
                             and 'empresa_id' in query.split('WHERE')[-1] for query in updates))
 
     def test_two_concurrent_withdrawals_cannot_exceed_available(self):
+        self.check_competing_withdrawals('8', '3', '8')
+
+    def test_only_one_concurrent_exact_fractional_withdrawal_succeeds(self):
+        self.assertEqual(self.withdraw('7.19').efectivo_esperado, D('3.81'))
+        self.check_competing_withdrawals('3.81', '0', '11')
+
+    def check_competing_withdrawals(self, amount, expected_cash, expected_total):
         # Copy synthetic fixtures only to an isolated temporary SQLite database.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'cash.db'
@@ -121,15 +159,22 @@ class PosCashRegressionTests(unittest.TestCase):
             engine = create_engine(f'sqlite:///{path}', connect_args={'timeout': 10})
             barrier = threading.Barrier(2, timeout=10)
             outcomes = []
+            reservations = []
+            updates = []
             def synchronize(conn, cursor, statement, parameters, context, executemany):
-                if statement.startswith('UPDATE pos_turnos_caja') and 'retiros_manuales' in statement:
+                # Synchronize at the first write lock. Waiting inside both UPDATEs
+                # would deadlock because SQLite admits only one writer at a time.
+                if statement.strip().upper() == 'BEGIN IMMEDIATE':
+                    reservations.append(id(conn))
                     barrier.wait()
+                if statement.startswith('UPDATE pos_turnos_caja') and 'retiros_manuales' in statement:
+                    updates.append(id(conn))
             event.listen(engine, 'before_cursor_execute', synchronize)
             company_id, user_id, warehouse_id, shift_id = self.company.id, self.user.id, self.warehouse.id, self.shift.id
             def worker():
                 try:
                     with Session(engine, autoflush=False) as db:
-                        self.withdraw('8', db=db, company=db.get(Empresa, company_id),
+                        self.withdraw(amount, db=db, company=db.get(Empresa, company_id),
                                       warehouse=warehouse_id, user=db.get(Usuario, user_id))
                     outcomes.append('ok')
                 except HTTPException as exc:
@@ -142,12 +187,15 @@ class PosCashRegressionTests(unittest.TestCase):
                 for thread in threads: thread.join(20)
                 self.assertFalse(any(thread.is_alive() for thread in threads))
                 self.assertCountEqual(outcomes, ['ok', 409])
+                self.assertEqual(len(reservations), 2)
+                self.assertEqual(len(set(reservations)), 2)
+                self.assertCountEqual(updates, reservations)
                 with Session(engine) as db:
                     shift = db.get(PosTurnoCaja, shift_id)
-                    self.assertEqual(pos.calculate_expected_cash(shift), D('3'))
+                    self.assertEqual(pos.calculate_expected_cash(shift), D(expected_cash))
                     withdrawals = db.scalars(select(PosTurnoCajaMovimiento).where(
                         PosTurnoCajaMovimiento.turno_id == shift_id, PosTurnoCajaMovimiento.tipo == 'retiro')).all()
-                    self.assertEqual(sum((row.monto for row in withdrawals), D('0')), D('8'))
+                    self.assertEqual(sum((row.monto for row in withdrawals), D('0')), D(expected_total))
             finally:
                 event.remove(engine, 'before_cursor_execute', synchronize)
                 engine.dispose()

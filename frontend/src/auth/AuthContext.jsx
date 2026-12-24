@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { apiRequest, getInventoryOnboardingStatus } from "../api/client";
 
@@ -33,6 +33,8 @@ export function AuthProvider({ children }) {
   const [membership, setMembership] = useState(null);
   const [empresas, setEmpresas] = useState([]);
   const [modules, setModules] = useState([]);
+  const [permissions, setPermissions] = useState([]);
+  const generation = useRef(0);
   const [limits, setLimits] = useState(null);
   const [impersonation, setImpersonation] = useState(false);
   const [impersonatedBy, setImpersonatedBy] = useState(null);
@@ -44,6 +46,10 @@ export function AuthProvider({ children }) {
   function persistSession(nextToken, nextEmpresaId) {
     window.localStorage.setItem(TOKEN_KEY, nextToken);
     window.localStorage.setItem(EMPRESA_KEY, nextEmpresaId);
+    generation.current += 1;
+    setPermissions([]);
+    setModules([]);
+    setInventoryOnboarding(DEFAULT_ONBOARDING);
     setToken(nextToken);
     setEmpresaId(nextEmpresaId);
   }
@@ -68,6 +74,8 @@ export function AuthProvider({ children }) {
     setEmpresa(null);
     setMembership(null);
     setEmpresas([]);
+    generation.current += 1;
+    setPermissions([]);
     setModules([]);
     setLimits(null);
     setImpersonation(false);
@@ -78,11 +86,22 @@ export function AuthProvider({ children }) {
   }
 
   async function hydrateSession(activeToken, activeEmpresaId) {
-    const me = await apiRequest("/me", {
-      token: activeToken,
-      empresaId: activeEmpresaId,
-    });
+    const current = ++generation.current;
+    let me;
+    try {
+      me = await apiRequest("/me", { token: activeToken, empresaId: activeEmpresaId });
+    } catch (error) {
+      if (current !== generation.current) return;
+      if (error?.status === 401 || error?.status === 403) {
+        setPermissions([]);
+        setModules([]);
+        setInventoryOnboarding(DEFAULT_ONBOARDING);
+      }
+      throw error;
+    }
 
+    if (current !== generation.current) return;
+    setPermissions(me.permissions ?? []);
     setUser(me.user);
     setEmpresa(me.empresa);
     setMembership(me.membership);
@@ -97,15 +116,17 @@ export function AuthProvider({ children }) {
     const inventoryModule = (me.modules ?? []).find(
       (module) => module.name === "inventory" && module.enabled,
     );
-    const shouldCheckOnboarding = Boolean(inventoryModule) && !me.user.is_superadmin;
+    const shouldCheckOnboarding = Boolean(inventoryModule) && me.permissions?.includes("inventory.manage") && !me.user.is_superadmin;
     if (shouldCheckOnboarding) {
       try {
         const nextOnboarding = await getInventoryOnboardingStatus({
           token: activeToken,
           empresaId: activeEmpresaId,
         });
+        if (current !== generation.current) return;
         setInventoryOnboarding(buildOnboardingState(nextOnboarding));
       } catch (error) {
+        if (current !== generation.current) return;
         if (error?.status === 401) {
           throw error;
         }
@@ -166,6 +187,15 @@ export function AuthProvider({ children }) {
     setNotice("Empresa creada correctamente.");
     persistSession(response.access_token, response.empresa.id);
     await hydrateSession(response.access_token, response.empresa.id);
+  }
+
+  function switchCompany(nextEmpresaId) {
+    if (!token || !nextEmpresaId || impersonation || nextEmpresaId === empresaId) return;
+    setReady(false);
+    setEmpresa(null);
+    setMembership(null);
+    setLimits(null);
+    persistSession(token, nextEmpresaId);
   }
 
   async function refreshSession(nextEmpresaId = empresaId) {
@@ -251,6 +281,30 @@ export function AuthProvider({ children }) {
     }
   }, [ready, token]);
 
+  useEffect(() => {
+    if (!ready || !token || !empresaId) return;
+    let active = true;
+    function checkMembership() {
+      if (!active) return;
+      hydrateSession(token, empresaId).catch(error => {
+        if (!active) return;
+        if (error?.status === 401) clearSession();
+        else setNotice("No se pudo actualizar tu acceso. Revisa tu conexión o consulta al propietario.");
+      });
+    }
+    window.addEventListener("focus", checkMembership);
+    const raw = empresa?.trial_ends_at || "";
+    const utcEnd = /(?:Z|[+-]\d\d:\d\d)$/i.test(raw) ? raw : raw + "Z";
+    const remaining = Date.parse(utcEnd) - Date.now();
+    const timer = empresa?.access_status === "trial" && remaining > 0 && remaining < 2147480000
+      ? window.setTimeout(checkMembership, remaining + 250) : null;
+    return () => {
+      active = false;
+      window.removeEventListener("focus", checkMembership);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [ready, token, empresaId, empresa?.access_status, empresa?.trial_ends_at]);
+
   const value = {
     token,
     empresaId,
@@ -259,6 +313,7 @@ export function AuthProvider({ children }) {
     membership,
     empresas,
     modules,
+    permissions,
     limits,
     ready,
     impersonation,
@@ -272,6 +327,7 @@ export function AuthProvider({ children }) {
     registerStart,
     registerVerify,
     refreshSession,
+    switchCompany,
     startImpersonationSession,
     exitImpersonation,
     dismissNotice,

@@ -8,6 +8,7 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import TenantContext
+from app.services.access import require_permission
 from app.models import Empresa, Usuario, Venta
 from app.schemas.billing import (
     BillingInvoiceValidationResult,
@@ -36,13 +37,7 @@ REVIEWABLE_STATUSES = {
 
 
 def validate_billing_queue_access(context: TenantContext) -> None:
-    role = str(context.membership.role or "").lower()
-    if context.user.is_superadmin or role in {"owner", "admin"}:
-        return
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="No tienes permisos para revisar solicitudes fiscales.",
-    )
+    require_permission(context, "billing.queue")
 
 
 def resolve_review_status(sale: Venta) -> str:

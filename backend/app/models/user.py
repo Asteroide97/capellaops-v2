@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -41,6 +41,7 @@ class EmpresaUsuario(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     empresa_id: Mapped[str] = mapped_column(ForeignKey("empresas.id"), nullable=False, index=True)
     usuario_id: Mapped[str] = mapped_column(ForeignKey("usuarios.id"), nullable=False, index=True)
+    warehouse_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     role: Mapped[str] = mapped_column(String(40), nullable=False, default="staff")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1", index=True)
 
@@ -64,9 +65,12 @@ class EmpresaUsuarioInvitacion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     empresa_id: Mapped[str] = mapped_column(ForeignKey("empresas.id"), nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     full_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    warehouse_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     role: Mapped[str] = mapped_column(String(40), nullable=False, default="user")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending", index=True)
     invited_by_user_id: Mapped[str] = mapped_column(ForeignKey("usuarios.id"), nullable=False, index=True)
+    code_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     linked_user_id: Mapped[str | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True, index=True)
 
     empresa = relationship("Empresa", back_populates="invitations")

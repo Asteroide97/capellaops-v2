@@ -3,6 +3,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import TenantContext, get_tenant_context
+from app.services.access import require_permission
+from app.api.routes.invitations import lock_company
+from app.services.staff_roles import ALL_ROLES, assignable_roles, choices, validate_grants
 from app.db.session import get_db
 from app.models import AuditLog, EmpresaUsuario, Usuario
 from app.models.user import EmpresaUsuarioInvitacion
@@ -63,6 +66,7 @@ def build_membership_item(membership: EmpresaUsuario) -> CompanyUserItem:
         email=user.email if user else "",
         full_name=user.full_name if user else None,
         role=membership.role,
+        warehouse_ids=membership.warehouse_ids or [],
         status="active" if membership.is_active and user and user.is_active else "inactive",
         is_active=bool(membership.is_active and user and user.is_active),
         last_login_at=user.last_login_at if user else None,
@@ -78,6 +82,7 @@ def build_invitation_item(invitation: EmpresaUsuarioInvitacion) -> CompanyUserIt
         email=invitation.email,
         full_name=invitation.full_name,
         role=invitation.role,
+        warehouse_ids=invitation.warehouse_ids or [],
         status=invitation.status,
         is_active=False,
         last_login_at=invitation.linked_user.last_login_at if invitation.linked_user else None,
@@ -115,6 +120,8 @@ def get_company_user_membership(
     membership = db.scalar(
         select(EmpresaUsuario)
         .options(selectinload(EmpresaUsuario.usuario))
+        .with_hint(EmpresaUsuario, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+        .with_for_update().execution_options(populate_existing=True)
         .where(
             EmpresaUsuario.id == membership_id,
             EmpresaUsuario.empresa_id == empresa_id,
@@ -129,6 +136,7 @@ def get_company_user_membership(
 def get_company_profile(
     context: TenantContext = Depends(get_tenant_context),
 ) -> CompanyProfileResponse:
+    require_permission(context, "company.read")
     return build_company_profile(context.empresa)
 
 
@@ -139,6 +147,7 @@ def update_company_profile(
     context: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> CompanyProfileResponse:
+    require_permission(context, "company.edit")
     ensure_membership_can_edit_company_profile(context.membership)
     empresa = context.empresa
 
@@ -181,6 +190,7 @@ async def upload_company_logo_endpoint(
     context: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> CompanyLogoUploadResponse:
+    require_permission(context, "company.edit")
     ensure_membership_can_edit_company_profile(context.membership)
     try:
         upload = await upload_company_logo(file, context.empresa.id)
@@ -223,6 +233,7 @@ def delete_company_logo(
     context: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> CompanyLogoDeleteResponse:
+    require_permission(context, "company.edit")
     ensure_membership_can_edit_company_profile(context.membership)
     context.empresa.logo_url = None
     context.empresa.logo_blob_path = None
@@ -246,11 +257,27 @@ def delete_company_logo(
     )
 
 
+def check_user_change(context: TenantContext, target: EmpresaUsuario | None, role: str | None) -> None:
+    if target is not None:
+        if target.empresa_id != context.empresa.id or target.usuario_id == context.user.id or target.role == "owner":
+            raise HTTPException(status_code=403, detail="No puedes modificar esta cuenta.")
+        if target.role not in ALL_ROLES:
+            raise HTTPException(status_code=403, detail="Este rol requiere revisión.")
+    if role == "admin" or (target is not None and target.role == "admin"):
+        require_permission(context, "admins.manage")
+
+
+def user_management_context(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
+    require_permission(context, "users.manage")
+    return context
+
+
 @router.get("/users", response_model=CompanyUsersListResponse)
 def list_company_users(
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(user_management_context),
     db: Session = Depends(get_db),
 ) -> CompanyUsersListResponse:
+    require_permission(context, "users.manage")
     ensure_membership_can_manage_users(context.membership)
     memberships = db.scalars(
         select(EmpresaUsuario)
@@ -271,6 +298,8 @@ def list_company_users(
     items.sort(key=lambda item: (item.kind != "member", item.role != "owner", item.email.lower()))
 
     return CompanyUsersListResponse(
+        warehouses=choices(db, context.empresa.id) if "user" in assignable_roles(context) else [],
+        assignable_roles=assignable_roles(context),
         empresa_id=context.empresa.id,
         empresa_nombre=context.empresa.name,
         plan_code=context.empresa.plan_code,
@@ -283,10 +312,14 @@ def list_company_users(
 def invite_company_user(
     payload: CompanyUserInviteRequest,
     request: Request,
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(user_management_context),
     db: Session = Depends(get_db),
 ) -> CompanyUserInviteResponse:
+    require_permission(context, "users.manage")
     ensure_membership_can_manage_users(context.membership)
+    lock_company(db, context.empresa.id)
+    db.refresh(context.membership)
+    require_permission(context, "users.manage")
     email = normalize_email(payload.email)
     role = normalize_company_role(payload.role)
     full_name = payload.full_name.strip() if payload.full_name else None
@@ -300,6 +333,8 @@ def invite_company_user(
             Usuario.email == email,
         )
     )
+    check_user_change(context, existing_membership, role)
+    grants = validate_grants(db, context, role, payload.warehouse_ids)
     if existing_membership and existing_membership.usuario is not None and existing_membership.is_active:
         return CompanyUserInviteResponse(
             status="already_member",
@@ -310,9 +345,12 @@ def invite_company_user(
 
     pending_invitation = get_pending_invitation_for_company_email(db, context.empresa.id, email)
     if pending_invitation:
+        check_user_change(context, None, pending_invitation.role)
+        if role != pending_invitation.role or sorted(pending_invitation.warehouse_ids or []) != grants:
+            raise HTTPException(409, "La invitación tiene otros permisos. Cancélala antes de cambiar el acceso.")
         return CompanyUserInviteResponse(
             status="invited",
-            message="Ya existe una invitacion pendiente para este correo.",
+            message="Ya hay una invitación pendiente. Genera un código y compártelo con la persona invitada.",
             item=build_invitation_item(pending_invitation),
             limits=build_limits_summary(db, context.empresa),
         )
@@ -323,6 +361,7 @@ def invite_company_user(
     if existing_membership and existing_membership.usuario is not None and not existing_membership.is_active:
         existing_membership.is_active = True
         existing_membership.role = role
+        existing_membership.warehouse_ids = grants
         db.add(
             AuditLog(
                 empresa_id=context.empresa.id,
@@ -331,7 +370,7 @@ def invite_company_user(
                 entity_name="empresa_usuario",
                 entity_id=existing_membership.id,
                 ip_address=request.client.host if request.client else None,
-                metadata_json={"email": email, "role": role},
+                metadata_json={"email": email, "role": role, "warehouse_ids": grants},
             )
         )
         db.commit()
@@ -348,6 +387,7 @@ def invite_company_user(
             empresa_id=context.empresa.id,
             usuario_id=existing_user.id,
             role=role,
+            warehouse_ids=grants,
             is_active=True,
         )
         db.add(membership)
@@ -360,7 +400,7 @@ def invite_company_user(
                 entity_name="empresa_usuario",
                 entity_id=membership.id,
                 ip_address=request.client.host if request.client else None,
-                metadata_json={"email": email, "role": role},
+                metadata_json={"email": email, "role": role, "warehouse_ids": grants},
             )
         )
         db.commit()
@@ -379,6 +419,7 @@ def invite_company_user(
         email=email,
         full_name=full_name,
         role=role,
+        warehouse_ids=grants,
         status="pending",
         invited_by_user_id=context.user.id,
     )
@@ -392,14 +433,14 @@ def invite_company_user(
             entity_name="empresa_usuario_invitacion",
             entity_id=invitation.id,
             ip_address=request.client.host if request.client else None,
-            metadata_json={"email": email, "role": role},
+            metadata_json={"email": email, "role": role, "warehouse_ids": grants},
         )
     )
     db.commit()
     db.refresh(invitation)
     return CompanyUserInviteResponse(
         status="invited",
-        message="Invitacion registrada. El envio de email queda pendiente.",
+        message="Invitación guardada. Genera un código en Invitaciones pendientes y entrégalo a la persona invitada.",
         item=build_invitation_item(invitation),
         limits=build_limits_summary(db, context.empresa),
     )
@@ -410,10 +451,14 @@ def update_company_user(
     membership_id: str,
     payload: CompanyUserUpdateRequest,
     request: Request,
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(user_management_context),
     db: Session = Depends(get_db),
 ) -> CompanyUserDeactivateResponse:
+    require_permission(context, "users.manage")
     ensure_membership_can_manage_users(context.membership)
+    lock_company(db, context.empresa.id)
+    db.refresh(context.membership)
+    require_permission(context, "users.manage")
     membership = get_company_user_membership(db, empresa_id=context.empresa.id, membership_id=membership_id)
 
     if membership.role == "owner":
@@ -422,9 +467,19 @@ def update_company_user(
             detail="El usuario owner no se puede modificar desde esta operacion.",
         )
 
-    if payload.role is not None:
-        membership.role = normalize_company_role(payload.role)
-
+    requested_role = normalize_company_role(payload.role) if payload.role is not None else None
+    check_user_change(context, membership, requested_role)
+    old_role = membership.role
+    old_grants = membership.warehouse_ids or []
+    next_role = requested_role or old_role
+    if requested_role or payload.is_active or "warehouse_ids" in payload.model_fields_set:
+        ids = payload.warehouse_ids if "warehouse_ids" in payload.model_fields_set else (
+            old_grants if old_role == next_role and membership.is_active else []
+        )
+        membership.warehouse_ids = validate_grants(db, context, next_role, ids)
+    membership.role = next_role
+    if payload.is_active is False:
+        membership.warehouse_ids = []
     if payload.is_active is not None:
         if payload.is_active and not membership.is_active:
             ensure_within_company_user_limit(db, context.empresa)
@@ -438,7 +493,9 @@ def update_company_user(
             entity_name="empresa_usuario",
             entity_id=membership.id,
             ip_address=request.client.host if request.client else None,
-            metadata_json={"role": membership.role, "is_active": membership.is_active},
+            metadata_json={"role": membership.role, "is_active": membership.is_active,
+                           "previous_role": old_role, "previous_warehouse_ids": old_grants,
+                           "warehouse_ids": membership.warehouse_ids or []},
         )
     )
     db.commit()
@@ -456,10 +513,14 @@ def update_company_user(
 def deactivate_company_user(
     membership_id: str,
     request: Request,
-    context: TenantContext = Depends(get_tenant_context),
+    context: TenantContext = Depends(user_management_context),
     db: Session = Depends(get_db),
 ) -> CompanyUserDeactivateResponse:
+    require_permission(context, "users.manage")
     ensure_membership_can_manage_users(context.membership)
+    lock_company(db, context.empresa.id)
+    db.refresh(context.membership)
+    require_permission(context, "users.manage")
     membership = get_company_user_membership(db, empresa_id=context.empresa.id, membership_id=membership_id)
 
     if membership.role == "owner":
@@ -468,6 +529,7 @@ def deactivate_company_user(
             detail="No puedes desactivar al owner de la empresa.",
         )
 
+    check_user_change(context, membership, None)
     if not membership.is_active:
         return CompanyUserDeactivateResponse(
             ok=True,
@@ -477,6 +539,7 @@ def deactivate_company_user(
         )
 
     membership.is_active = False
+    membership.warehouse_ids = []
     db.add(
         AuditLog(
             empresa_id=context.empresa.id,

@@ -32,7 +32,8 @@ from app.schemas.auth import (
     RegisterVerifyRequest,
     TokenResponse,
 )
-from app.schemas.common import EmpresaSummary, MembershipSummary, UserSummary
+from app.schemas.common import MembershipSummary, UserSummary
+from app.services.company import company_summary
 from app.services.phone import PhoneValidationError, mask_phone, normalize_phone, normalize_phone_e164
 from app.services.recaptcha import (
     RecaptchaConfigurationError,
@@ -175,28 +176,7 @@ def build_token_response(user: Usuario, empresa: Empresa, membership: EmpresaUsu
             is_superadmin=user.is_superadmin,
             role=membership.role,
         ),
-        empresa=EmpresaSummary(
-            id=empresa.id,
-            name=empresa.name,
-            slug=empresa.slug,
-            nombre_comercial=empresa.nombre_comercial,
-            razon_social=empresa.razon_social,
-            rfc=empresa.rfc,
-            giro=empresa.giro,
-            telefono=empresa.telefono,
-            email_contacto=empresa.email_contacto,
-            sitio_web=empresa.sitio_web,
-            pais=empresa.pais,
-            estado=empresa.estado,
-            ciudad=empresa.ciudad,
-            codigo_postal=empresa.codigo_postal,
-            direccion=empresa.direccion,
-            logo_url=empresa.logo_url,
-            plan_code=empresa.plan_code,
-            access_status=empresa.access_status,
-            trial_ends_at=empresa.trial_ends_at,
-            is_trial=empresa.access_status == "trial",
-        ),
+        empresa=company_summary(empresa, membership),
         membership=MembershipSummary(role=membership.role, is_active=membership.is_active),
     )
 
@@ -511,7 +491,7 @@ def login(
         .options(selectinload(Usuario.memberships).selectinload(EmpresaUsuario.empresa))
         .where(Usuario.email == normalize_email(payload.email))
     )
-    if not user or not verify_password(payload.password, user.password_hash):
+    if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Correo o contrasena incorrectos.",
@@ -543,8 +523,10 @@ def login(
         selected_membership = memberships[0]
     else:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Debes indicar empresa_id cuando el usuario pertenece a varias empresas.",
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "select_company", "message": "Selecciona la empresa para entrar.",
+                    "companies": [{"id": m.empresa_id, "name": m.empresa.name, "slug": m.empresa.slug}
+                                  for m in sorted(memberships, key=lambda m: (m.empresa.name, m.empresa_id))]},
         )
 
     user.last_login_at = now

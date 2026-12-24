@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, get_tenant_context
+from app.services.access import require_permission
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.schemas.pm import (
@@ -322,6 +323,7 @@ def get_pm_route_context(
     context: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> PMContext:
+    require_permission(context, "pm.manage")
     return get_pm_context(db, context)
 
 

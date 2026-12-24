@@ -7899,3 +7899,110 @@ body.pm-is-dragging {
   .pm-excel-import-evidence-fields { grid-template-columns: 1fr; }
   .pm-excel-import-row-actions { flex-wrap: wrap; }
 }
+
+
+/* Allow these views to shrink while keeping wide tables inside their own scroll area. */
+.app-content:has(.inventory-summary-page, .pm-schedule-page, .pos-sell-layout),
+.inventory-shell:has(.inventory-summary-page, .pos-sell-layout),
+.inventory-summary-page,
+.pm-schedule-page,
+.pos-sell-layout {
+  min-width: 0;
+}
+
+.inventory-summary-page :is(.inventory-page-header, .inventory-filter-card, .inventory-card,
+    .inventory-search-control, .inventory-field, .inventory-alert-card, .inventory-actions,
+    .inventory-section-title > *, .inventory-search-field, .inventory-card-header > *) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inventory-summary-page .inventory-alert-card-head {
+  flex-wrap: wrap;
+}
+
+.inventory-summary-page :is(.inventory-field select, .inventory-search-field input, .inventory-button) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.pm-schedule-page :is(.inventory-filter-card, .inventory-card, .inventory-field,
+    .inventory-search-field, .inventory-search-control, .pm-schedule-right-head) {
+  min-width: 0;
+}
+
+.pm-schedule-page .pm-schedule-filter-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+
+.pm-schedule-page .pm-schedule-board {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  grid-template-columns: minmax(44rem, 1fr);
+}
+
+.pm-schedule-page .pm-schedule-board-head,
+.pm-schedule-page .pm-schedule-board-body {
+  grid-template-columns: minmax(44rem, 1.45fr) minmax(17rem, 1fr);
+}
+
+.pm-schedule-page .pm-schedule-left-head,
+.pm-schedule-page .pm-schedule-left-row {
+  min-width: 0;
+}
+
+.pm-schedule-left-head span {
+  overflow-wrap: anywhere;
+}
+
+.pos-sell-layout :is(.pos-sell-main, .feature-card, .pos-search-form, .pos-search-input,
+    .pos-catalog-grid, .pos-catalog-card, .pos-catalog-card-top > *, .pos-catalog-card-meta > *) {
+  min-width: 0;
+}
+
+.pos-sell-layout .pos-catalog-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+.pos-sell-layout .pos-catalog-card {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.pos-sell-layout :is(.pos-catalog-card-top, .pos-catalog-card-meta) {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 980px) {
+  .pm-schedule-page .pm-schedule-board-head,
+  .pm-schedule-page .pm-schedule-board-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pos-sell-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .inventory-summary-page :is(.inventory-form-grid, .inventory-search-control,
+      .inventory-action-grid, .inventory-content-grid, .inventory-filter-toolbar),
+  .pm-schedule-page .pm-schedule-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inventory-summary-page .inventory-page-header > .inventory-filter-card {
+    padding-inline: 0;
+    background: transparent;
+  }
+
+  .pos-shell-v2:has(.pos-sell-layout) .pos-warehouse-selector {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .pos-sell-main > .feature-card {
+    padding-inline: 1rem;
+  }
+}

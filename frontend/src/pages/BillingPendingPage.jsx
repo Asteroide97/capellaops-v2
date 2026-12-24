@@ -194,7 +194,7 @@ function PaginationControls({ meta, onPrevious, onNext }) {
 
 
 export default function BillingPendingPage() {
-  const { token, empresaId, membership, user } = useAuth();
+  const { token, empresaId, permissions } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [filters, setFilters] = useState(filterDefaults);
   const [requests, setRequests] = useState([]);
@@ -214,7 +214,7 @@ export default function BillingPendingPage() {
   const [reviewNote, setReviewNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
-  const canManageBillingUi = user?.is_superadmin || ["owner", "admin"].includes(String(membership?.role ?? "").toLowerCase());
+  const canManageBillingUi = permissions.includes("billing.queue");
 
   async function loadRequests(nextFilters = filters) {
     if (!token || !empresaId || !canManageBillingUi) {

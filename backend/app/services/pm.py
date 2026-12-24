@@ -178,7 +178,7 @@ PM_MATERIAL_CONSUMPTION_ORIGIN = {"movimiento_manual", "requisicion_surtida", "a
 PM_RATE_SOURCE = {"usuario", "rol", "manual", "sin_tarifa"}
 PM_ALLOWED_RATE_ROLES = {"owner", "admin", "user", "almacenista", "lider", "colaborador", "observador"}
 PM_MANAGE_RATES_ROLES = {"owner", "admin"}
-PM_EDIT_PROJECT_ROLES = {"owner", "admin", "user"}
+PM_EDIT_PROJECT_ROLES = {"owner", "admin", "user", "gerente_proyectos"}
 PM_BUDGET_STATUS = {"borrador", "aprobado", "sustituido", "cancelado"}
 PM_BUDGET_ITEM_TYPES = {"capitulo", "partida"}
 PM_BUDGET_TASK_LINK_STATUS = {"linked", "detached", "orphaned", "conflict"}
@@ -4259,7 +4259,8 @@ def create_project(
     activo: bool,
     ip_address: str | None,
 ) -> PMProyectoOut:
-    ensure_pm_project_manage_access(pm_context, "Solo owner o admin pueden crear proyectos PM.")
+    if pm_context.membership_role != "gerente_proyectos":
+        ensure_pm_project_manage_access(pm_context, "Solo owner o admin pueden crear proyectos PM.")
     responsable = get_company_member_by_user_id(db, pm_context.empresa_id, responsable_user_id)
     project = PMProyecto(
         empresa_id=pm_context.empresa_id,
@@ -4319,7 +4320,8 @@ def update_project(
     activo: bool | None,
     ip_address: str | None,
 ) -> PMProyectoOut:
-    ensure_pm_project_manage_access(pm_context, "Solo owner o admin pueden editar proyectos PM.")
+    if pm_context.membership_role != "gerente_proyectos":
+        ensure_pm_project_manage_access(pm_context, "Solo owner o admin pueden editar proyectos PM.")
     project = get_project_for_company(db, pm_context.empresa_id, project_id)
     if nombre is not None:
         project.nombre = normalize_required_text(nombre, "Nombre")
@@ -14818,4 +14820,3 @@ def create_portal_comment(
         user_agent=user_agent,
     )
     return serialize_portal_comment(comment)
-

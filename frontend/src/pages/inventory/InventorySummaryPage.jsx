@@ -283,7 +283,7 @@ export default function InventorySummaryPage() {
   }
 
   return (
-    <div className="dashboard-stack inventory-screen">
+    <div className="dashboard-stack inventory-screen inventory-summary-page">
       <PageHeader
         actions={
           <>

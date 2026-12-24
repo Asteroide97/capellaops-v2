@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { createMaterialReads } from './materialFilters.js';
 import { getMaterialStockRangeError, MATERIAL_STOCK_RANGE_ERROR } from './materialStockRange.js';
 
 const source = () => readFileSync(new URL('./MaterialsPage.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -118,12 +119,13 @@ test('F06 exact SKU lookup does not overwrite the registered tenant count', asyn
   const code = page.slice(page.indexOf('function applyLookupResult'), page.indexOf('async function lookupExactMaterial')).trim();
   const state = {registered: 5, meta: null};
   const lookup = runInNewContext(`(${code})`, {
-    filters: {}, meta: {limit: 25}, DEFAULT_PAGE_SIZE: 25,
+    filters: {}, meta: {limit: 25}, DEFAULT_PAGE_SIZE: 25, setListState: value => { state.listState = value; },
     setFilters: () => {}, syncQuery: () => {}, setMaterials: () => {}, setSelectedIds: () => {}, setNotice: () => {},
     setMeta: (value) => { state.meta = value; },
     setRegisteredSkuCount: () => assert.fail('Lookup must not replace the registered count'),
   });
   lookup({sku: 'ONE'}, 'ONE');
+  assert.equal(state.listState, 'ready');
   assert.equal(state.registered, 5);
   assert.equal(state.meta.total, 1);
 });
@@ -139,6 +141,7 @@ for (const [name, total, offset, items] of [['all', 5, 0, [{id: '1'}, {id: '2'}]
     let reads = 0;
     const load = runInNewContext(`(${code})`, {
       ...helpers, token: 'fixture', empresaId: 'T', filters: {}, parseBooleanFilter: () => undefined,
+      reads: {current: createMaterialReads()}, setListState: value => { state.listState = value; },
       getMaterials: async () => {
         reads++;
         return {items, total, limit: 2, offset, registered_total: 5};
@@ -147,6 +150,7 @@ for (const [name, total, offset, items] of [['all', 5, 0, [{id: '1'}, {id: '2'}]
       setRegisteredSkuCount: (value) => { state.registered = value; },
     });
     await load();
+    assert.equal(state.listState, 'ready');
     assert.equal(state.registered?.total, 5);
     assert.equal(state.registered?.empresaId, 'T');
     assert.equal(state.meta.total, total);

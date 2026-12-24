@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import commercial from "../commercial.json";
+import { registrationPlans } from "../lib/registrationPlans";
 import { useAuth } from "../auth/AuthContext";
 import { getRecaptchaToken, hasRecaptchaSiteKey, isRecaptchaEnabled } from "../lib/recaptcha";
 
@@ -15,7 +17,7 @@ const stepMeta = {
   [STEP_EMPRESA]: {
     index: 1,
     title: "Datos de empresa",
-    description: "Captura solo la información básica de tu operación para iniciar el trial.",
+    description: "Captura solo la información básica de tu operación para iniciar la prueba.",
   },
   [STEP_ADMIN]: {
     index: 2,
@@ -43,15 +45,11 @@ const heroSteps = [
   {
     key: STEP_PLAN,
     title: "Verificación SMS",
-    description: "Confirmamos tu teléfono antes de activar el trial.",
+    description: "Confirmamos tu teléfono antes de activar la prueba.",
   },
 ];
 
-const planOptions = [
-  { value: "basico", label: "Básico", note: "Inventario" },
-  { value: "pro", label: "Pro", note: "Inventario, POS y CRM" },
-  { value: "total", label: "Total", note: "Inventario, POS, CRM y Gestión de Proyectos" },
-];
+const planOptions = registrationPlans(commercial);
 
 const countryOptions = [
   { value: "mx", label: "México (+52)", countryCode: "+52", placeholder: "8117777777" },
@@ -757,10 +755,10 @@ export default function RegisterPage() {
       <section className="register-section">
         <div className="auth-form-section-header">
           <h3>Plan inicial y verificación</h3>
-          <p>Todos los planes inician con 15 días de prueba. Puedes cambiarlo después.</p>
+          <p>La prueba de {commercial.trialDays} días comienza cuando verificas tu teléfono por SMS. El timbrado de CFDI no está incluido. Si deseas contratar, un asesor te ayudará a elegir el pago mensual o anual.</p>
         </div>
 
-        <div className="register-plan-grid" role="radiogroup" aria-label="Plan inicial">
+        <div className="register-plan-grid" role="group" aria-label="Plan inicial">
           {planOptions.map((plan) => {
             const selected = form.plan_code === plan.value;
             return (
@@ -773,10 +771,14 @@ export default function RegisterPage() {
               >
                 <strong>{plan.label}</strong>
                 <span>{plan.note}</span>
+                <span>{plan.capacity}</span>
+                <span>{plan.price}</span>
+                <span>{plan.annualPrice}</span>
               </button>
             );
           })}
         </div>
+        <p>Precios en MXN con IVA incluido. El total anual incluye un {commercial.annualDiscount} % de descuento sobre 12 meses y se redondea al peso más cercano. El propietario cuenta como usuario.</p>
         {fieldErrors.plan_code ? <span className="field-error">{fieldErrors.plan_code}</span> : null}
 
         <div className="security-note">
@@ -820,15 +822,14 @@ export default function RegisterPage() {
   return (
     <div className="auth-shell">
       <section className="auth-hero">
-        <p className="eyebrow">Trial de 15 días</p>
-        <h1>Prueba Capella Ops gratis por 15 días</h1>
+        <p className="eyebrow">Registro de empresa</p>
+        <h1>Prueba Capella Ops gratis por {commercial.trialDays} días</h1>
         <p>
-          Registra tu empresa, valida tu teléfono y empieza a operar inventario, ventas y proyectos
-          desde un solo lugar.
+          Elige un plan según los almacenes, usuarios y funciones que necesita tu equipo.
         </p>
         <div className="security-note auth-hero-note">
           <strong>La empresa se crea hasta confirmar el código SMS.</strong>
-          <span>Primero validamos la solicitud y luego activamos tu acceso.</span>
+          <span>En ese momento comienzan tus {commercial.trialDays} días de prueba.</span>
         </div>
 
         <div className="auth-hero-list">
@@ -872,7 +873,7 @@ export default function RegisterPage() {
 
           <div className="security-note">
             <strong>Último paso</strong>
-            <span>La empresa se crea cuando confirmes este código.</span>
+            <span>Al confirmar este código se creará la empresa con el plan {planOptions.find((plan) => plan.value === form.plan_code)?.label} y comenzará la prueba de {commercial.trialDays} días.</span>
           </div>
 
           <label>

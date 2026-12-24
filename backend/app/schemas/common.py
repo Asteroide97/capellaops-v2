@@ -37,6 +37,7 @@ class EmpresaSummary(BaseModel):
 
 
 class MembershipSummary(BaseModel):
+    warehouse_ids: list[str] = Field(default_factory=list)
     role: str
     is_active: bool = True
 
@@ -57,6 +58,7 @@ class MeResponse(BaseModel):
     membership: MembershipSummary
     empresas: list[EmpresaSummary]
     limits: CompanyLimitsSummary
+    permissions: list[str] = Field(default_factory=list)
     modules: list[ModuleItem] = Field(default_factory=list)
     impersonation: bool = False
     impersonated_by: str | None = None

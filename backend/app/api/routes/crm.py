@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, get_tenant_context
+from app.services.access import require_permission
 from app.db.session import get_db
 from app.schemas.crm import (
     CRMActivityCreateRequest,
@@ -89,6 +90,7 @@ T = TypeVar("T")
 
 def get_crm_context(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
     validate_crm_access(context.user, context.empresa)
+    require_permission(context, "crm.manage")
     return context
 
 

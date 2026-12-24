@@ -4,7 +4,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect
 
-from app.api.routes import billing, auth, company, crm, health, inventory, modules, pm, pos, procurement, superadmin, users
+from app.api.routes import billing, auth, operations, company, crm, health, inventory, modules, pm, pos, procurement, superadmin, users
+from app.api.routes import specialists, invitations
 from app.core.config import get_settings
 from app.db.session import SessionLocal, engine
 from app.services.seed import seed_default_plans
@@ -36,6 +37,9 @@ app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(company.router)
+app.include_router(operations.router)
+app.include_router(specialists.router)
+app.include_router(invitations.router)
 app.include_router(modules.router)
 app.include_router(crm.router)
 app.include_router(inventory.router)

@@ -1,0 +1,61 @@
+{
+  "trialDays": 15,
+  "annualDiscount": 15,
+  "plans": [
+    {
+      "code": "basico",
+      "name": "Básico",
+      "monthlyPrice": 299,
+      "users": 2,
+      "warehouses": 1,
+      "modules": [
+        "inventory"
+      ],
+      "summary": "Inventario y compras",
+      "description": "Para llevar las existencias de un almacén.",
+      "features": [
+        "Entradas, salidas y ajustes",
+        "Kardex y alertas de existencias",
+        "Proveedores y órdenes de compra"
+      ]
+    },
+    {
+      "code": "pro",
+      "name": "Pro",
+      "monthlyPrice": 499,
+      "users": 3,
+      "warehouses": 3,
+      "modules": [
+        "inventory",
+        "pos"
+      ],
+      "summary": "Inventario, compras y punto de venta",
+      "description": "Para vender en mostrador y controlar la caja.",
+      "features": [
+        "Todo lo incluido en Básico",
+        "Punto de venta y tickets",
+        "Turnos de caja e historial de ventas"
+      ]
+    },
+    {
+      "code": "total",
+      "name": "Total",
+      "monthlyPrice": 799,
+      "users": 4,
+      "warehouses": null,
+      "modules": [
+        "inventory",
+        "pos",
+        "crm",
+        "pm"
+      ],
+      "summary": "Inventario, compras, punto de venta, CRM y proyectos",
+      "description": "Para dar seguimiento a clientes y proyectos.",
+      "features": [
+        "Todo lo incluido en Pro",
+        "CRM, oportunidades y cotizaciones",
+        "Cronogramas y avance de proyectos"
+      ]
+    }
+  ]
+}

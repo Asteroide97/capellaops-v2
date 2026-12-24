@@ -7,7 +7,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, get_tenant_context
-from app.db.session import get_db
+from app.services.access import require_permission
+from app.db.session import get_db, reserve_sqlite_writer
 from app.schemas.pos import (
     PosActiveShiftResponse,
     PosCatalogResponse,
@@ -74,11 +75,13 @@ T = TypeVar("T")
 
 def get_pos_context(context: TenantContext = Depends(get_tenant_context)) -> TenantContext:
     validate_pos_access(context.user, context.empresa)
+    require_permission(context, "pos.manage")
     return context
 
 
 def run_pos_write(db: Session, action: str, operation: Callable[[], T]) -> T:
     try:
+        reserve_sqlite_writer(db)
         result = operation()
         db.commit()
         return result
@@ -455,6 +458,7 @@ def link_sale_to_crm_endpoint(
     context: TenantContext = Depends(get_pos_context),
     db: Session = Depends(get_db),
 ) -> SaleResponse:
+    require_permission(context, "crm.manage")
     return run_pos_write(
         db,
         "link_sale_to_crm",
@@ -477,6 +481,7 @@ def unlink_sale_from_crm_endpoint(
     context: TenantContext = Depends(get_pos_context),
     db: Session = Depends(get_db),
 ) -> SaleResponse:
+    require_permission(context, "crm.manage")
     return run_pos_write(
         db,
         "unlink_sale_from_crm",
@@ -498,6 +503,7 @@ def request_sale_invoice(
     context: TenantContext = Depends(get_pos_context),
     db: Session = Depends(get_db),
 ) -> PosInvoiceRequestResponse:
+    require_permission(context, "billing.queue")
     return run_pos_write(
         db,
         "request_sale_invoice",
@@ -526,6 +532,7 @@ def get_sale_invoice_request_endpoint(
     context: TenantContext = Depends(get_pos_context),
     db: Session = Depends(get_db),
 ) -> PosInvoiceRequestResponse:
+    require_permission(context, "billing.queue")
     return get_sale_invoice_request(db, context.empresa.id, sale_id)
 
 
@@ -537,6 +544,7 @@ def update_sale_invoice_request(
     context: TenantContext = Depends(get_pos_context),
     db: Session = Depends(get_db),
 ) -> PosInvoiceRequestResponse:
+    require_permission(context, "billing.queue")
     return run_pos_write(
         db,
         "update_sale_invoice_request",
@@ -571,6 +579,7 @@ def get_invoice_requests(
     context: TenantContext = Depends(get_pos_context),
     db: Session = Depends(get_db),
 ) -> PosInvoiceRequestListResponse:
+    require_permission(context, "billing.queue")
     validate_date_range(fecha_desde, fecha_hasta)
     total, items = list_invoice_requests(
         db,

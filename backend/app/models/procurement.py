@@ -67,6 +67,7 @@ class Requisicion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     empresa_id: Mapped[str] = mapped_column(ForeignKey("empresas.id"), nullable=False, index=True)
     folio: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    almacen_solicitante_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     solicitante_user_id: Mapped[str] = mapped_column(ForeignKey("usuarios.id"), nullable=False, index=True)
     proveedor_sugerido_id: Mapped[str | None] = mapped_column(ForeignKey("proveedores.id"), nullable=True, index=True)
     orden_compra_id: Mapped[str | None] = mapped_column(ForeignKey("ordenes_compra.id"), nullable=True, index=True)

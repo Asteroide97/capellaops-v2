@@ -1020,11 +1020,11 @@ function PaginationControls({ meta, onPrevious, onNext }) {
 
 
 export default function PosPage() {
-  const { token, empresa, empresaId, membership, user } = useAuth();
+  const { token, empresa, empresaId, permissions } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = searchParams.get("view") === "billing" ? "invoicing" : POS_VIEWS.includes(searchParams.get("view")) ? searchParams.get("view") : "sell";
-  const canOpenBillingQueue = user?.is_superadmin || ["owner", "admin"].includes(String(membership?.role ?? "").toLowerCase());
+  const canOpenBillingQueue = permissions.includes("billing.queue");
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -3109,7 +3109,7 @@ export default function PosPage() {
   }
 
   async function loadInvoiceCrmSuggestion(requestData, saleDetail) {
-    if (!saleDetail?.crm_cliente_id) {
+    if (!permissions.includes("crm.manage") || !saleDetail?.crm_cliente_id) {
       setInvoiceCrmSuggestion({
         ...defaultInvoiceCrmSuggestion,
         factura_crm_cliente_id: requestData?.factura_crm_cliente_id ?? "",
@@ -3180,6 +3180,7 @@ export default function PosPage() {
   }
 
   async function openInvoiceRequestModal(saleId) {
+    if (!canOpenBillingQueue) return;
     setInvoiceSubmitting(true);
     clearFeedback();
     try {
@@ -3360,7 +3361,7 @@ export default function PosPage() {
         {warehouseContext.status === "loading" ? <p className="table-note" role="status">Cargando contexto del almacén...</p> : null}
 
         <div className="register-stepper pos-view-nav">
-          {viewTabs.map((tab) => (
+          {viewTabs.filter((tab) => tab.value !== "invoicing" || canOpenBillingQueue).map((tab) => (
             <button
               className={`register-step-pill ${activeView === tab.value ? "is-active" : ""}`}
               key={tab.value}
@@ -4249,7 +4250,7 @@ export default function PosPage() {
                               Ver ticket
                             </button>
                           ) : null}
-                          {record.estatus === "pagada" ? (
+                          {canOpenBillingQueue && record.estatus === "pagada" ? (
                             <button className="link-button" onClick={() => openInvoiceRequestModal(record.id)} type="button">
                               {hasPreparedInvoiceRequest(record) ? "Editar factura" : "Solicitar factura"}
                             </button>
@@ -5631,7 +5632,7 @@ export default function PosPage() {
               )}
             </section>
 
-            <section className="feature-card pos-note-card">
+            {permissions.includes("crm.manage") && (<section className="feature-card pos-note-card">
               <div className="feature-header">
                 <p className="eyebrow">CRM</p>
                 <h3>Cliente CRM</h3>
@@ -5664,7 +5665,7 @@ export default function PosPage() {
                   </button>
                 ) : null}
               </div>
-            </section>
+            </section>)}
 
             <section className="feature-card pos-note-card">
               <div className="feature-header">
@@ -5689,7 +5690,7 @@ export default function PosPage() {
                 </article>
               </div>
               <div className="pos-action-row">
-                {selectedSale.estatus === "pagada" ? (
+                {canOpenBillingQueue && selectedSale.estatus === "pagada" ? (
                   <>
                     <button className="ghost-button" onClick={() => openInvoiceRequestModal(selectedSale.id)} type="button">
                       {hasPreparedInvoiceRequest(selectedSale) ? "Editar datos fiscales" : "Solicitar factura"}
@@ -6607,6 +6608,3 @@ export default function PosPage() {
     </section>
   );
 }
-
-
-

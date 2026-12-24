@@ -11,6 +11,9 @@ import DashboardPage from "./pages/DashboardPage";
 import FirstWarehouseSetupPage from "./pages/FirstWarehouseSetupPage";
 import LoginPage from "./pages/LoginPage";
 import NotFoundPage from "./pages/NotFoundPage";
+import OperationsPage from "./pages/OperationsPage";
+import SpecialistPage from "./pages/SpecialistPage";
+import { specialistPages } from "./lib/staffOperations";
 import PosPage from "./pages/PosPage";
 import RegisterPage from "./pages/RegisterPage";
 import SuperadminPage from "./pages/SuperadminPage";
@@ -79,29 +82,31 @@ function PublicOnlyRoute({ children }) {
 }
 
 
-function ModuleRoute({ children, moduleName, allowPending = false }) {
-  const { modules, ready } = useAuth();
+function ModuleRoute({ children, moduleName, permission }) {
+  const { modules, permissions, ready, impersonation, user, empresaId, membership } = useAuth();
+  const location = useLocation();
 
-  if (!ready) {
-    return <div className="screen-center">Cargando módulo...</div>;
-  }
-
+  if (!ready) return <div className="screen-center">Cargando módulo...</div>;
   const module = modules.find((item) => item.name === moduleName);
-  const canRender = allowPending ? Boolean(module) : Boolean(module?.enabled);
+  const canRender = moduleName === "superadmin"
+    ? module?.enabled && user?.is_superadmin && !impersonation
+    : permissions.includes(permission ?? (moduleName + ".manage")) && (!moduleName || module?.enabled);
 
-  if (!canRender) {
+  const invoiceView = moduleName === "pos" &&
+    ["billing", "invoicing"].includes(new URLSearchParams(location.search).get("view"));
+  if (!canRender || (invoiceView && !permissions.includes("billing.queue"))) {
     return (
       <FeaturePlaceholder
         title="Acceso restringido"
-        subtitle="Este módulo no está disponible para la empresa activa."
-        items={["Plan vigente", "Estado de la empresa", "Permisos backend", "Contexto multiempresa"]}
-        note="La visibilidad final depende del backend y de la función central can_access_module."
+        subtitle="Esta sección no está disponible para tu cuenta."
+        items={["Rol asignado", "Plan contratado", "Vigencia de la cuenta"]}
+        note="Consulta al propietario de la empresa si necesitas acceso."
         tone="warning"
       />
     );
   }
 
-  return children;
+  return <section className="permission-view" key={[empresaId, user?.id, membership?.role, membership?.warehouse_ids?.join(","), permissions.join(",")].join(":")}>{children}</section>;
 }
 
 
@@ -127,10 +132,15 @@ export default function App() {
       <Route path="/portal/pm/:token" element={<PMPublicPortalPage />} />
 
       <Route element={<ProtectedRoute />}>
-        <Route path="/configuracion-inicial/almacen" element={<FirstWarehouseSetupPage />} />
+        <Route path="/configuracion-inicial/almacen" element={<ModuleRoute permission="inventory.manage"><FirstWarehouseSetupPage /></ModuleRoute>} />
 
         <Route element={<AppLayout />}>
           <Route index element={<DashboardPage />} />
+          {specialistPages.map(page => <Route key={page.path} path={page.path}
+            element={<ModuleRoute permission={page.permission}><SpecialistPage key={page.path} page={page} /></ModuleRoute>} />)}
+          <Route path="/operacion" element={<ModuleRoute permission="stock.read"><OperationsPage mode="stock" /></ModuleRoute>} />
+          <Route path="/operacion/venta" element={<ModuleRoute permission="pos.sell"><OperationsPage mode="sale" /></ModuleRoute>} />
+          <Route path="/operacion/recepcion" element={<ModuleRoute permission="stock.receive"><OperationsPage mode="receive" /></ModuleRoute>} />
           <Route
             path="/inventario"
             element={
@@ -149,18 +159,18 @@ export default function App() {
             <Route path="proveedores" element={<SuppliersPage />} />
             <Route path="ordenes-compra" element={<PurchaseOrdersPage />} />
             <Route path="requisiciones" element={<RequisitionsPage />} />
-            <Route path="proyectos" element={<ProjectsInventoryPage />} />
+            <Route path="proyectos" element={<ModuleRoute moduleName="pm"><ProjectsInventoryPage /></ModuleRoute>} />
             <Route path="equipos" element={<AssetsPage />} />
             <Route path="ordenes-trabajo" element={<WorkOrdersPage />} />
             <Route path="reportes" element={<InventoryReportsPage />} />
           </Route>
           <Route
             path="/empresa/perfil"
-            element={<CompanyProfilePage />}
+            element={<ModuleRoute permission="company.read"><CompanyProfilePage /></ModuleRoute>}
           />
           <Route
             path="/empresa/usuarios"
-            element={<CompanyUsersPage />}
+            element={<ModuleRoute permission="users.manage"><CompanyUsersPage /></ModuleRoute>}
           />
           <Route
             path="/pos"
@@ -237,12 +247,12 @@ export default function App() {
           <Route
             path="/facturacion-pendiente"
             element={
-              <ModuleRoute allowPending moduleName="billing_pending">
+              <ModuleRoute permission="billing.queue" moduleName="billing_pending">
                 <BillingPendingPage />
               </ModuleRoute>
             }
           />
-          <Route path="/superadmin" element={<SuperadminPage />} />
+          <Route path="/superadmin" element={<ModuleRoute moduleName="superadmin"><SuperadminPage /></ModuleRoute>} />
         </Route>
       </Route>
 

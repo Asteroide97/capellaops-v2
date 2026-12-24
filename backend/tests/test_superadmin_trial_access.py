@@ -22,7 +22,7 @@ NOW = datetime(2030, 6, 17, 17, 4, tzinfo=timezone.utc)
 
 class TrialAccessMatrixTests(unittest.TestCase):
     def company(self, status='trial', ends_at=NOW + timedelta(seconds=1), plan='basico'):
-        return SimpleNamespace(access_status=status, trial_ends_at=ends_at, plan_code=plan, modules=[])
+        return SimpleNamespace(id='test', access_status=status, trial_ends_at=ends_at, plan_code=plan, modules=[])
 
     def allowed(self, company, *, active=True, module='inventory', superadmin=False):
         user = SimpleNamespace(is_active=active, is_superadmin=superadmin)
@@ -75,18 +75,20 @@ class TrialAccessMatrixTests(unittest.TestCase):
         company = self.company('active')
         company.modules = [SimpleNamespace(module_name='inventory', is_enabled=False)]
         self.assertFalse(self.allowed(company))
-        user = SimpleNamespace(is_active=True, is_superadmin=False)
+        user = SimpleNamespace(id='sample', is_active=True, is_superadmin=False)
+        member = SimpleNamespace(usuario_id='sample', empresa_id='test', role='owner', is_active=True)
         with patch.object(access, 'utcnow', return_value=NOW, create=True):
-            payload = access.build_module_payload(user, self.company(ends_at=NOW))
+            payload = access.build_module_payload(user, self.company(ends_at=NOW), member)
         self.assertEqual(len(payload), 1)
         self.assertFalse(payload[0].enabled)
         self.assertIsNone(payload[0].route)
 
     def test_module_payload_uses_one_clock_sample_for_all_modules(self):
         company = self.company(plan='total')
-        user = SimpleNamespace(is_active=True, is_superadmin=False)
+        user = SimpleNamespace(id='sample', is_active=True, is_superadmin=False)
+        member = SimpleNamespace(usuario_id='sample', empresa_id='test', role='owner', is_active=True)
         with patch.object(access, 'utcnow', side_effect=[NOW, NOW + timedelta(seconds=2)], create=True) as clock:
-            payload = access.build_module_payload(user, company)
+            payload = access.build_module_payload(user, company, member)
         self.assertEqual(clock.call_count, 1)
         self.assertTrue(all(item.enabled for item in payload if item.name != 'billing_pending'))
 

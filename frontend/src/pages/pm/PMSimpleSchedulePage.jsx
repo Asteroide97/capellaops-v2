@@ -101,7 +101,7 @@ const defaultProgressForm = {
   evidencia_url: "",
 };
 
-const scheduleGridTemplate = "2fr 1.35fr 0.9fr 1fr 0.95fr 1.2fr";
+const scheduleGridTemplate = "minmax(0, 2fr) minmax(0, 1.35fr) 4.75rem 6rem 5.25rem 6.5rem";
 
 function getOperationalStatusLabel(value) {
   return operationalStatusOptions.find((option) => option.value === value)?.label ?? safeDisplayText(value, "Nuevo");
@@ -807,7 +807,13 @@ export default function PMSimpleSchedulePage() {
           <EmptyState note="Ajusta los filtros o registra avances desde el PM operativo." title="No hay trabajos registrados." />
         ) : (
           <>
-            <div className="pm-schedule-board" style={{ "--pm-schedule-columns": scheduleGridTemplate }}>
+            <div
+              className="pm-schedule-board"
+              role="region"
+              aria-label="Cronograma de trabajos con desplazamiento horizontal"
+              tabIndex={0}
+              style={{ "--pm-schedule-columns": scheduleGridTemplate }}
+            >
               <div className="pm-schedule-board-head">
                 <div className="pm-schedule-left-head">
                   <span>Trabajo</span>
