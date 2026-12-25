@@ -778,7 +778,7 @@ export default function RegisterPage() {
             );
           })}
         </div>
-        <p>Precios en MXN con IVA incluido. El total anual incluye un {commercial.annualDiscount} % de descuento sobre 12 meses y se redondea al peso más cercano. El propietario cuenta como usuario.</p>
+        <p>Precios en USD con IVA incluido. El total anual incluye un {commercial.annualDiscount} % de descuento sobre 12 meses y se redondea al centavo más cercano. El propietario cuenta como usuario.</p>
         {fieldErrors.plan_code ? <span className="field-error">{fieldErrors.plan_code}</span> : null}
 
         <div className="security-note">

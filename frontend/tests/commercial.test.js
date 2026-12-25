@@ -6,13 +6,13 @@ import { registrationPlans } from "../src/lib/registrationPlans.js";
 const catalog = JSON.parse(readFileSync(new URL("../src/commercial.json", import.meta.url), "utf8"));
 const plans = registrationPlans(catalog);
 
-test("Precios de registro en pesos con descuento redondeado sobre el total", () => {
+test("Precios de registro en USD con descuento redondeado sobre el total", () => {
   assert.equal(catalog.annualDiscount, 15);
   assert.equal(catalog.trialDays, 15);
   assert.deepEqual(plans.map(p => [p.label, p.price, p.annualPrice]), [
-    ["Básico", "$299 al mes", "$3,050 al año"],
-    ["Pro", "$499 al mes", "$5,090 al año"],
-    ["Total", "$799 al mes", "$8,150 al año"],
+    ["Básico", "$14.99 USD al mes", "$152.90 USD al año"],
+    ["Pro", "$24.99 USD al mes", "$254.90 USD al año"],
+    ["Total", "$39.99 USD al mes", "$407.90 USD al año"],
   ]);
 });
 

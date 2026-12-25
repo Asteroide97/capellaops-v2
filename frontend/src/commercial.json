@@ -1,11 +1,12 @@
 {
+  "currency": "USD",
   "trialDays": 15,
   "annualDiscount": 15,
   "plans": [
     {
       "code": "basico",
       "name": "Básico",
-      "monthlyPrice": 299,
+      "monthlyPrice": 14.99,
       "users": 2,
       "warehouses": 1,
       "modules": [
@@ -22,7 +23,7 @@
     {
       "code": "pro",
       "name": "Pro",
-      "monthlyPrice": 499,
+      "monthlyPrice": 24.99,
       "users": 3,
       "warehouses": 3,
       "modules": [
@@ -40,7 +41,7 @@
     {
       "code": "total",
       "name": "Total",
-      "monthlyPrice": 799,
+      "monthlyPrice": 39.99,
       "users": 4,
       "warehouses": null,
       "modules": [
