@@ -2,12 +2,14 @@ import logging
 import math
 import re
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.api.routes import invitations
 from app.core.catalog import ALLOWED_PLAN_CODES, PLAN_CATALOG
 from app.core.config import get_settings
 from app.core.security import (
@@ -20,6 +22,8 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models import AuditLog, Empresa, EmpresaUsuario, PasswordResetToken, PendingRegistration, Plan, Usuario
 from app.schemas.auth import (
+    EmployeeStartRequest,
+    EmployeeVerifyRequest,
     LoginRequest,
     PasswordResetCompleteRequest,
     PasswordResetCompleteResponse,
@@ -187,8 +191,18 @@ def register_start(
     request: Request,
     db: Session = Depends(get_db),
 ) -> RegisterStartResponse:
+    return _start_registration(payload, request, db)
+
+
+@router.post("/employee/start", response_model=RegisterStartResponse)
+def employee_start(payload: EmployeeStartRequest, request: Request, db: Session = Depends(get_db)):
+    return _start_registration(payload, request, db)
+
+
+def _start_registration(payload, request, db):
     settings = get_settings()
-    plan_code = ensure_valid_plan_code(payload.plan_code)
+    employee = isinstance(payload, EmployeeStartRequest)
+    plan_code = None if employee else ensure_valid_plan_code(payload.plan_code)
     email = normalize_email(payload.email)
     try:
         normalized_phone = normalize_phone(payload.country_code, payload.phone_number)
@@ -208,6 +222,15 @@ def register_start(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
     except RecaptchaServiceError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    digest = None
+    if employee:
+        company, item, _ = invitations.resolve_invitation(db, email, payload.invitation_token)
+        digest, plan_code, company_name = item.code_digest, company.plan_code, company.name
+        # Release invitation locks before calling the SMS provider. Verify again at acceptance.
+        db.rollback()
+    else:
+        company_name = payload.empresa_nombre.strip()
 
     existing_user_by_email = db.scalar(select(Usuario.id).where(Usuario.email == email))
     if existing_user_by_email:
@@ -245,60 +268,38 @@ def register_start(
             )
 
     if pending is None:
-        pending = PendingRegistration(
-            empresa_nombre=payload.empresa_nombre.strip(),
-            empresa_razon_social=normalize_optional_text(payload.empresa_razon_social),
-            empresa_rfc=normalize_optional_text(payload.empresa_rfc),
-            empresa_giro=normalize_optional_text(payload.empresa_giro),
-            empresa_telefono=normalize_optional_text(payload.empresa_telefono),
-            empresa_email_contacto=normalize_email(payload.empresa_email_contacto)
-            if payload.empresa_email_contacto
-            else None,
-            empresa_pais=normalize_optional_text(payload.empresa_pais),
-            empresa_estado=normalize_optional_text(payload.empresa_estado),
-            empresa_ciudad=normalize_optional_text(payload.empresa_ciudad),
-            empresa_direccion=normalize_optional_text(payload.empresa_direccion),
-            nombre_completo=payload.nombre_completo.strip(),
-            email=email,
-            country_code=normalized_phone["country_code"],
-            phone_number=normalized_phone["phone_number"],
-            phone_e164=normalized_phone["phone_e164"],
-            password_hash=get_password_hash(payload.password),
-            plan_code=plan_code,
-            status="pending",
-            attempts=0,
-            expires_at=now + timedelta(minutes=settings.pending_registration_ttl_minutes),
-            last_sent_at=now,
-        )
+        pending = PendingRegistration(email=email)
         db.add(pending)
-    else:
-        pending.empresa_nombre = payload.empresa_nombre.strip()
-        pending.empresa_razon_social = normalize_optional_text(payload.empresa_razon_social)
-        pending.empresa_rfc = normalize_optional_text(payload.empresa_rfc)
-        pending.empresa_giro = normalize_optional_text(payload.empresa_giro)
-        pending.empresa_telefono = normalize_optional_text(payload.empresa_telefono)
-        pending.empresa_email_contacto = (
-            normalize_email(payload.empresa_email_contacto) if payload.empresa_email_contacto else None
-        )
-        pending.empresa_pais = normalize_optional_text(payload.empresa_pais)
-        pending.empresa_estado = normalize_optional_text(payload.empresa_estado)
-        pending.empresa_ciudad = normalize_optional_text(payload.empresa_ciudad)
-        pending.empresa_direccion = normalize_optional_text(payload.empresa_direccion)
-        pending.nombre_completo = payload.nombre_completo.strip()
-        pending.country_code = normalized_phone["country_code"]
-        pending.phone_number = normalized_phone["phone_number"]
-        pending.phone_e164 = normalized_phone["phone_e164"]
-        pending.password_hash = get_password_hash(payload.password)
-        pending.plan_code = plan_code
-        pending.status = "pending"
-        pending.attempts = 0
-        pending.expires_at = now + timedelta(minutes=settings.pending_registration_ttl_minutes)
-        pending.last_sent_at = now
+    elif employee or pending.invitation_digest:
+        # A prior SMS session must never complete a different type of registration.
+        pending.id = str(uuid4())
 
+    pending.empresa_nombre = company_name
+    for field in ("empresa_razon_social", "empresa_rfc", "empresa_giro", "empresa_telefono",
+                  "empresa_pais", "empresa_estado", "empresa_ciudad", "empresa_direccion"):
+        setattr(pending, field, None if employee else normalize_optional_text(getattr(payload, field)))
+    pending.empresa_email_contacto = (
+        normalize_email(payload.empresa_email_contacto) if not employee and payload.empresa_email_contacto else None
+    )
+    pending.nombre_completo = payload.nombre_completo.strip()
+    pending.country_code = normalized_phone["country_code"]
+    pending.phone_number = normalized_phone["phone_number"]
+    pending.phone_e164 = normalized_phone["phone_e164"]
+    pending.password_hash = get_password_hash(payload.password)
+    pending.plan_code = plan_code
+    pending.status = "pending"
+    pending.attempts = 0
+    pending.expires_at = now + timedelta(minutes=settings.pending_registration_ttl_minutes)
+    pending.last_sent_at = now
+    pending.invitation_digest = digest
     try:
+        db.flush()
         start_phone_verification(normalized_phone["phone_e164"])
         db.commit()
         db.refresh(pending)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Ya existe un registro para este correo o teléfono.") from None
     except TwilioVerifyConfigurationError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
@@ -310,6 +311,7 @@ def register_start(
         ok=True,
         message="Te enviamos un codigo por SMS.",
         pending_id=pending.id,
+        company_name=company_name if employee else None,
         masked_phone=mask_phone(normalized_phone["phone_e164"], normalized_phone["country_code"]),
         cooldown_seconds=settings.pending_registration_resend_cooldown_seconds,
     )
@@ -321,9 +323,24 @@ def register_verify(
     request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
+    return _verify_registration(payload, request, db)
+
+
+@router.post("/employee/verify", response_model=TokenResponse, status_code=201)
+def employee_verify(payload: EmployeeVerifyRequest, request: Request, db: Session = Depends(get_db)):
+    return _verify_registration(payload, request, db)
+
+
+def _verify_registration(payload, request, db):
     settings = get_settings()
     now = datetime.now(timezone.utc)
+    employee = isinstance(payload, EmployeeVerifyRequest)
     pending = get_pending_registration_by_id(db, payload.pending_id)
+    if pending and employee != (pending.invitation_digest is not None):
+        raise HTTPException(400, invitations.INVALID)
+    if employee and pending:
+        if pending.invitation_digest != invitations.code_digest(payload.invitation_token):
+            raise HTTPException(400, invitations.INVALID)
 
     if not pending:
         raise HTTPException(
@@ -411,6 +428,39 @@ def register_verify(
             detail="Codigo incorrecto.",
         )
 
+    if employee:
+        empresa, item, grants = invitations.resolve_invitation(db, pending.email, payload.invitation_token)
+        current = invitations.locked(db, PendingRegistration, PendingRegistration.id == payload.pending_id,
+                                     PendingRegistration.status == "pending",
+                                     PendingRegistration.invitation_digest == item.code_digest)
+        if not current or ensure_utc(current.expires_at) <= datetime.now(timezone.utc):
+            raise HTTPException(400, invitations.INVALID)
+
+    user = Usuario(
+        email=pending.email,
+        full_name=pending.nombre_completo,
+        password_hash=pending.password_hash,
+        country_code=pending.country_code,
+        phone_number=pending.phone_number,
+        phone_e164=pending.phone_e164,
+        phone_verified_at=now,
+    )
+    if employee:
+        try:
+            db.add(user)
+            db.flush()
+            membership = invitations.attach_member(db, request, user, item, grants)
+            pending.status = "verified"
+            pending.invitation_digest = None
+            pending.attempts = 0
+            db.flush()
+            response = build_token_response(user, empresa, membership)
+            db.commit()
+            return response
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409, "El correo o teléfono ya está registrado.") from None
+
     plan = ensure_plan_seeded(db, pending.plan_code)
 
     empresa = Empresa(
@@ -429,15 +479,6 @@ def register_verify(
         plan_code=plan.code,
         access_status="trial",
         trial_ends_at=now + timedelta(days=15),
-    )
-    user = Usuario(
-        email=pending.email,
-        full_name=pending.nombre_completo,
-        password_hash=pending.password_hash,
-        country_code=pending.country_code,
-        phone_number=pending.phone_number,
-        phone_e164=pending.phone_e164,
-        phone_verified_at=now,
     )
     membership = EmpresaUsuario(role="owner", empresa=empresa, usuario=user)
 

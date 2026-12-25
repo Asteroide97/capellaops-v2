@@ -6,6 +6,7 @@ import {
   startPasswordReset,
   verifyPasswordReset,
 } from "../api/client";
+import EmployeeSignup from "../components/EmployeeSignup";
 import { useAuth } from "../auth/AuthContext";
 
 
@@ -245,7 +246,9 @@ export default function LoginPage() {
         <p>Accede a tus modulos de operacion, ventas, inventario y proyectos desde una sola plataforma.</p>
       </section>
 
-      {view === "login" ? (
+      {view === "employee" ? (
+        <EmployeeSignup onBack={() => returnToLogin()} />
+      ) : view === "login" ? (
         <form className="auth-card" onSubmit={handleSubmit}>
           <div className="auth-card-header">
             <div>
@@ -302,8 +305,13 @@ export default function LoginPage() {
             {loginLoading ? "Ingresando..." : "Entrar"}
           </button>
 
+          <div className="auth-link">
+            <button type="button" className="link-button" onClick={() => setView("employee")}>
+              Aceptar invitación y crear mi cuenta
+            </button>
+          </div>
           <p className="auth-link">
-            No tienes cuenta? <Link to="/registro">Crear empresa</Link>
+            ¿Administras un negocio? <Link to="/registro">Crear empresa</Link>
           </p>
         </form>
       ) : (

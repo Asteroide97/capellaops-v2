@@ -308,6 +308,35 @@ def list_company_users(
     )
 
 
+@router.get("/users/{membership_id}/history")
+def membership_history(membership_id: str, context: TenantContext = Depends(user_management_context),
+                       db: Session = Depends(get_db)):
+    require_permission(context, "users.manage")
+    ensure_membership_can_manage_users(context.membership)
+    target = db.scalar(select(EmpresaUsuario).where(
+        EmpresaUsuario.id == membership_id, EmpresaUsuario.empresa_id == context.empresa.id))
+    if target is None:
+        raise HTTPException(404, "Usuario de empresa no encontrado.")
+    check_user_change(context, target, None)
+    records = db.scalars(select(AuditLog).where(
+        AuditLog.empresa_id == context.empresa.id, AuditLog.entity_name == "empresa_usuario",
+        AuditLog.entity_id == target.id, AuditLog.action.in_((
+            "company.user.link_existing", "company.user.update", "company.user.deactivate",
+            "company.user.reactivate")),
+    ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(20))
+    result = []
+    for row in records:
+        data = row.metadata_json or {}
+        result.append({
+            "at": row.created_at, "action": row.action,
+            "role": data.get("role"), "previous_role": data.get("previous_role"),
+            "warehouse_ids": data.get("warehouse_ids"),
+            "previous_warehouse_ids": data.get("previous_warehouse_ids"),
+            "active": data.get("is_active"),
+        })
+    return result
+
+
 @router.post("/users/invite", response_model=CompanyUserInviteResponse)
 def invite_company_user(
     payload: CompanyUserInviteRequest,

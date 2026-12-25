@@ -176,15 +176,17 @@ export function AuthProvider({ children }) {
   }
 
   async function registerVerify(payload) {
-    const response = await apiRequest("/auth/register/verify", {
+    const employee = Boolean(payload.invitation_token);
+    const response = await apiRequest(employee ? "/auth/employee/verify" : "/auth/register/verify", {
       method: "POST",
       body: {
+        ...(employee ? { invitation_token: payload.invitation_token } : {}),
         pending_id: payload.pending_id,
         code: payload.code,
       },
     });
 
-    setNotice("Empresa creada correctamente.");
+    setNotice(employee ? "Invitación aceptada. Tu cuenta está activa." : "Empresa creada correctamente.");
     persistSession(response.access_token, response.empresa.id);
     await hydrateSession(response.access_token, response.empresa.id);
   }

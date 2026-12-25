@@ -7,7 +7,7 @@ test('Vercel serves SPA routes after preserving filesystem and API paths', () =>
   assert.equal(config.routes[0].handle, 'filesystem');
   const fallback = config.routes.filter((route) => route.dest === '/index.html');
   const matches = (path) => fallback.some((route) => new RegExp(`^${route.src}$`).test(path));
-  for (const path of ['/', '/inventario', '/inventario/almacenes', '/inventario/materiales',
+  for (const path of ['/', '/login', '/operacion', '/operacion/venta', '/operacion/recepcion', '/inventario', '/inventario/almacenes', '/inventario/materiales',
     '/inventario/movimientos', '/inventario/kardex', '/inventario/requisiciones',
     '/inventario/resumen', '/inventario/traspasos', '/inventario/proveedores',
     '/inventario/ordenes-compra', '/inventario/proyectos', '/inventario/equipos',

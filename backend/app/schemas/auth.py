@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import ConfigDict, SecretStr, BaseModel, EmailStr, Field, field_validator
 
 from app.schemas.common import EmpresaSummary, MembershipSummary, UserSummary
 
@@ -30,10 +30,22 @@ class RegisterStartRequest(BaseModel):
         return value
 
 
+class EmployeeStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    invitation_token: SecretStr
+    nombre_completo: str = Field(min_length=2, max_length=160, pattern=r"^\S.*\S$")
+    email: EmailStr
+    country_code: str = Field(min_length=2, max_length=8)
+    phone_number: str = Field(min_length=4, max_length=32)
+    password: str = Field(min_length=8, max_length=128)
+    recaptcha_token: str | None = Field(default=None, max_length=4096)
+
+
 class RegisterStartResponse(BaseModel):
     ok: bool
     message: str
     pending_id: str
+    company_name: str | None = None
     masked_phone: str
     cooldown_seconds: int
 
@@ -41,6 +53,11 @@ class RegisterStartResponse(BaseModel):
 class RegisterVerifyRequest(BaseModel):
     pending_id: str = Field(min_length=1, max_length=64)
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class EmployeeVerifyRequest(RegisterVerifyRequest):
+    model_config = ConfigDict(extra="forbid")
+    invitation_token: SecretStr
 
 
 class LoginRequest(BaseModel):

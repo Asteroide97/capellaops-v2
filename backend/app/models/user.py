@@ -91,6 +91,7 @@ class PendingRegistration(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
     )
 
+    invitation_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     empresa_nombre: Mapped[str] = mapped_column(String(160), nullable=False)
     empresa_razon_social: Mapped[str | None] = mapped_column(String(180), nullable=True)
     empresa_rfc: Mapped[str | None] = mapped_column(String(32), nullable=True)

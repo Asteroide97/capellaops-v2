@@ -101,11 +101,26 @@ def accept(payload: AcceptRequest, request: Request, token: dict = Depends(get_t
            user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     if token.get("impersonation") or not user.is_active or not user.phone_verified_at:
         raise HTTPException(403, "Inicia sesión con tu propia cuenta con teléfono verificado.")
-    code = payload.invitation_token.get_secret_value().strip()
+    company, item, grants = resolve_invitation(db, user.email, payload.invitation_token, user.id)
+    attach_member(db, request, user, item, grants)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "La membresía ya cambió. Actualiza tu sesión.") from None
+    return {"empresa_id": company.id, "role": item.role}
+
+
+def code_digest(invitation_token):
+    code = invitation_token.get_secret_value().strip()
     if len(code) != 32:
         raise HTTPException(400, INVALID)
-    digest = hashlib.sha256(code.encode()).hexdigest()
-    valid = (Invitation.status == "pending", Invitation.email == user.email.strip().lower(),
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def resolve_invitation(db, email, invitation_token, user_id=None):
+    digest = code_digest(invitation_token)
+    valid = (Invitation.status == "pending", Invitation.email == email.strip().lower(),
              Invitation.code_digest == digest)
     reserve_sqlite_writer(db)
     company_id = db.scalar(select(Invitation.empresa_id).where(*valid))
@@ -113,7 +128,7 @@ def accept(payload: AcceptRequest, request: Request, token: dict = Depends(get_t
         raise HTTPException(400, INVALID)
     company = lock_company(db, company_id)
     item = locked(db, Invitation, Invitation.empresa_id == company.id, *valid)
-    if not item or not item.code_expires_at or item.invited_by_user_id == user.id:
+    if not item or not item.code_expires_at or item.invited_by_user_id == user_id:
         raise HTTPException(400, INVALID)
     expiry = item.code_expires_at
     if (expiry if expiry.tzinfo else expiry.replace(tzinfo=timezone.utc)) <= datetime.now(timezone.utc):
@@ -126,18 +141,19 @@ def accept(payload: AcceptRequest, request: Request, token: dict = Depends(get_t
     manager = TenantContext(user=issuer, empresa=company, membership=member, token_payload={})
     check_manager(manager, item)
     grants = validate_grants(db, manager, item.role, item.warehouse_ids or [])
+    ensure_within_company_user_limit(db, company)
+    return company, item, grants
+
+
+def attach_member(db, request, user, item, grants):
+    company_id = item.empresa_id
     if locked(db, EmpresaUsuario, EmpresaUsuario.empresa_id == company_id, EmpresaUsuario.usuario_id == user.id):
         raise HTTPException(409, "Ya existe una membresía. Pide al administrador que revise tu acceso.")
-    ensure_within_company_user_limit(db, company)
-    db.add(EmpresaUsuario(empresa_id=company_id, usuario_id=user.id, role=item.role,
-                          warehouse_ids=grants, is_active=True))
+    membership = EmpresaUsuario(empresa_id=company_id, usuario_id=user.id, role=item.role,
+                                warehouse_ids=grants, is_active=True)
+    db.add(membership)
     item.status = "accepted"
     item.linked_user_id = user.id
     item.code_digest = item.code_expires_at = None
     audit(db, request, user, item, "accept")
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(409, "La membresía ya cambió. Actualiza tu sesión.") from None
-    return {"empresa_id": company_id, "role": item.role}
+    return membership

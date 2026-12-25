@@ -6,7 +6,6 @@ import {
   ChevronDown,
   FolderKanban,
   LayoutDashboard,
-  MonitorSmartphone,
   ReceiptText,
   ShieldCheck,
   Users,
@@ -43,7 +42,7 @@ function NavIcon({ icon: Icon, className = "nav-icon" }) {
 
 function NavLabel({ icon, label, child = false }) {
   return (
-    <span className={`nav-item-content ${child ? "nav-item-content-child" : ""}`}>
+    <span title={label} className={`nav-item-content ${child ? "nav-item-content-child" : ""}`}>
       <NavIcon className={child ? "nav-icon nav-icon-child" : "nav-icon"} icon={icon} />
       <span className={child ? "nav-text nav-text-child" : "nav-text"}>{label}</span>
     </span>
@@ -51,7 +50,7 @@ function NavLabel({ icon, label, child = false }) {
 }
 
 
-export default function Sidebar() {
+export default function Sidebar({ compact = false, expand }) {
   const { empresa, permissions, modules, impersonation } = useAuth();
   const location = useLocation();
   const canManageCompanyUsers = permissions.includes("users.manage");
@@ -103,9 +102,9 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <nav className="nav-stack">
+      <nav className="nav-stack" aria-label="Navegación principal">
         <NavLink className={getNavClass} to="/">
-          <NavLabel icon={LayoutDashboard} label="Dashboard" />
+          <NavLabel icon={LayoutDashboard} label="Inicio" />
         </NavLink>
 
         {permissions.includes("stock.read") && (
@@ -131,10 +130,11 @@ export default function Sidebar() {
               <div className="nav-group" key={module.name}>
                 <button
                   className={`nav-item nav-toggle ${isInventoryActive ? "active" : ""}`}
-                  onClick={() => setInventoryExpanded((current) => !current)}
+                  aria-expanded={!compact && inventoryExpanded}
+                  onClick={() => { if (compact) expand(); setInventoryExpanded(compact || !inventoryExpanded); }}
                   type="button"
                 >
-                  <NavLabel icon={moduleIcon} label={module.label} />
+                  <NavLabel icon={moduleIcon} label={module.name === "pm" ? "Gestión de proyectos" : module.label} />
                   <ChevronDown
                     aria-hidden="true"
                     className={`nav-toggle-icon ${inventoryExpanded ? "expanded" : ""}`}
@@ -143,7 +143,7 @@ export default function Sidebar() {
                   />
                 </button>
 
-                {inventoryExpanded ? (
+                {!compact && inventoryExpanded ? (
                   <div className="nav-children">
                     {inventoryNavItems.filter((item) => item.key !== "proyectos" || permissions.includes("pm.manage")).map((item) => (
                       <NavLink
@@ -167,10 +167,11 @@ export default function Sidebar() {
               <div className="nav-group" key={module.name}>
                 <button
                   className={`nav-item nav-toggle ${isPosActive ? "active" : ""}`}
-                  onClick={() => setPosExpanded((current) => !current)}
+                  aria-expanded={!compact && posExpanded}
+                  onClick={() => { if (compact) expand(); setPosExpanded(compact || !posExpanded); }}
                   type="button"
                 >
-                  <NavLabel icon={moduleIcon} label={module.label} />
+                  <NavLabel icon={moduleIcon} label={module.name === "pm" ? "Gestión de proyectos" : module.label} />
                   <ChevronDown
                     aria-hidden="true"
                     className={`nav-toggle-icon ${posExpanded ? "expanded" : ""}`}
@@ -179,7 +180,7 @@ export default function Sidebar() {
                   />
                 </button>
 
-                {posExpanded ? (
+                {!compact && posExpanded ? (
                   <div className="nav-children">
                     {posNavItems.filter((item) => item.key !== "invoicing" || canAccessBillingQueue).map((item) => {
                       const isActive = isPosActive && currentPosView === item.view;
@@ -206,10 +207,11 @@ export default function Sidebar() {
               <div className="nav-group" key={module.name}>
                 <button
                   className={`nav-item nav-toggle ${isPmActive ? "active" : ""}`}
-                  onClick={() => setPmExpanded((current) => !current)}
+                  aria-expanded={!compact && pmExpanded}
+                  onClick={() => { if (compact) expand(); setPmExpanded(compact || !pmExpanded); }}
                   type="button"
                 >
-                  <NavLabel icon={moduleIcon} label={module.label} />
+                  <NavLabel icon={moduleIcon} label={module.name === "pm" ? "Gestión de proyectos" : module.label} />
                   <ChevronDown
                     aria-hidden="true"
                     className={`nav-toggle-icon ${pmExpanded ? "expanded" : ""}`}
@@ -218,7 +220,7 @@ export default function Sidebar() {
                   />
                 </button>
 
-                {pmExpanded ? (
+                {!compact && pmExpanded ? (
                   <div className="nav-children">
                     {pmNavItems.map((item) => {
                       const isActive = isPmActive && currentPmView === item.key;
@@ -241,7 +243,7 @@ export default function Sidebar() {
           if (module.name === "billing_pending" && canAccessBillingQueue) {
             return (
               <NavLink className={getNavClass} key={module.name} to={module.route || "/facturacion-pendiente"}>
-                <NavLabel icon={moduleIcon} label={module.label} />
+                <NavLabel icon={moduleIcon} label={module.name === "pm" ? "Gestión de proyectos" : module.label} />
               </NavLink>
             );
           }
@@ -249,14 +251,14 @@ export default function Sidebar() {
           if (module.enabled && module.route) {
             return (
               <NavLink className={getNavClass} key={module.name} to={module.route}>
-                <NavLabel icon={moduleIcon} label={module.label} />
+                <NavLabel icon={moduleIcon} label={module.name === "pm" ? "Gestión de proyectos" : module.label} />
               </NavLink>
             );
           }
 
           return (
             <div className="nav-item disabled" key={module.name}>
-              <NavLabel icon={moduleIcon} label={module.label} />
+              <NavLabel icon={moduleIcon} label={module.name === "pm" ? "Gestión de proyectos" : module.label} />
               {module.pending ? <span className="pill">Pendiente</span> : null}
             </div>
           );
@@ -266,7 +268,8 @@ export default function Sidebar() {
         <div className="nav-group">
           <button
             className={`nav-item nav-toggle ${location.pathname.startsWith("/empresa") ? "active" : ""}`}
-            onClick={() => setCompanyExpanded((current) => !current)}
+            aria-expanded={!compact && companyExpanded}
+                  onClick={() => { if (compact) expand(); setCompanyExpanded(compact || !companyExpanded); }}
             type="button"
           >
             <NavLabel icon={Building2} label="Empresa" />
@@ -278,7 +281,7 @@ export default function Sidebar() {
             />
           </button>
 
-          {companyExpanded ? (
+          {!compact && companyExpanded ? (
             <div className="nav-children">
               <Link
                 className={location.pathname === "/empresa/perfil" ? "nav-child nav-child-active" : "nav-child"}

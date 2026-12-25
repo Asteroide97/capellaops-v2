@@ -1,0 +1,47 @@
+/* Keep the navigation outside the content scroll on narrow screens. */
+.app-shell { grid-template-columns: 252px minmax(0,1fr); }
+.app-shell.app-compact { grid-template-columns: 76px minmax(0,1fr); }
+.app-shell .desktop-menu { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
+.app-shell .sidebar { min-height: 100%; background: var(--surface); border-radius: 0; padding: 14px 12px; gap: 14px; }
+.app-shell .brand-card { padding: 10px 8px; gap: 10px; overflow-wrap: anywhere; }
+.app-shell .brand-card p { font-size: .76rem; }
+.app-shell .nav-stack { gap: 4px; }
+.app-shell .nav-item, .app-shell .nav-child { padding: 10px; min-height: 42px; }
+.app-shell .nav-children { gap: 2px; }
+.app-compact .desktop-menu :is(.brand-card > div:last-child,.nav-toggle-icon,.pill) { display:none; }
+.app-compact .desktop-menu .nav-text { position:absolute; width:1px; height:1px; overflow:hidden; clip-path: inset(50%); }
+.app-compact .desktop-menu :is(.nav-item,.brand-card,.nav-item-content) { justify-content:center; padding-inline:0; }
+.app-compact .desktop-menu .nav-icon { width:20px; height:20px; }
+.app-shell .app-content { min-width:0; padding: 0 clamp(12px,2vw,28px) 32px; }
+.app-shell .app-content-shell { grid-template-columns: minmax(0,1fr); gap:16px; }
+.app-shell .topbar { position:sticky; top:0; z-index:18; flex-direction:row; align-items:center; gap:12px; flex-wrap:nowrap;
+  padding:12px 4px; margin:0; border:0; border-bottom:1px solid var(--border); border-radius:0; background:var(--page-bg); box-shadow:none; }
+.app-shell .topbar-main { flex:1; min-width:0; }
+.app-shell .topbar h1 { font-size:1.1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.app-shell .topbar-actions { width:auto; flex-direction:row; align-items:center; gap:10px; }
+.menu-control { display:grid; place-items:center; width:42px; height:42px; padding:0; color:inherit; border:1px solid var(--border);
+  background:var(--surface); border-radius:10px; cursor:pointer; }
+.menu-control:hover { background:var(--surface-muted); }
+.mobile-trigger { display:none; }
+.mobile-menu { position:fixed; margin:0; padding:0; inset:0 auto 0 0; width:min(320px,90vw); max-width:none;
+  height:100dvh; max-height:none; border:0; color:inherit; overscroll-behavior:contain; }
+.mobile-menu::backdrop { background:rgb(10 31 38 / 45%); }
+.mobile-menu .brand-card { padding-right:50px; }
+.dismiss-menu { position:absolute; right:16px; top:20px; }
+body:has(.mobile-menu[open]) { overflow:hidden; }
+@media(max-width:1100px) {
+  .app-shell .topbar .user-chip { display:none; }
+}
+@media(max-width:800px) {
+  .app-shell, .app-shell.app-compact { grid-template-columns:minmax(0,1fr); }
+  .desktop-menu,.desktop-trigger,.topbar .topbar-actions > button:not(:last-child) { display:none; }
+  .mobile-trigger { display:grid; }
+  .app-shell .topbar { gap:8px; padding:9px 0; }
+  .app-shell .topbar .ghost-button { width:auto; padding:8px; font-size:.8rem; min-height:42px; }
+  .app-shell .topbar h1 { font-size:.96rem; }
+  .app-shell .topbar-main .eyebrow { font-size:.65rem; }
+}
+.app-shell .page-container, .app-shell .permission-view { min-width:0; }
+.app-shell .page-container { grid-template-columns:minmax(0,1fr); }
+.app-shell .topbar .topbar-actions { flex-wrap:nowrap; }
+.app-shell .topbar .topbar-actions .ghost-button { white-space:nowrap; }
