@@ -446,6 +446,7 @@ export default function PMProjectBudgetTab({
   const projectBudgetBase = numericValue(project?.presupuesto_estimado);
   const canEditBudget = canManage && projectEditable;
   const budgetCalculatedCost = numericValue(budget?.total_costo ?? summary?.presupuesto_detallado_costo);
+  const unpriced = hasDetailedBudget && budgetCalculatedCost === 0;
   const budgetSaleTotal = numericValue(
     budget?.total_venta ?? summary?.presupuesto_detallado_venta ?? budgetContext?.detailed_budget_total,
   );
@@ -1580,7 +1581,7 @@ export default function PMProjectBudgetTab({
           label="Costo calculado"
           meta={hasDetailedBudget ? "Partidas + indirectos" : "Sin presupuesto detallado"}
           tone="info"
-          value={formatMoney(budgetCalculatedCost)}
+          value={unpriced ? "Sin definir" : formatMoney(budgetCalculatedCost)}
         />
         <MetricCard
           icon={<BadgeDollarSign size={18} strokeWidth={1.9} />}
@@ -1589,14 +1590,14 @@ export default function PMProjectBudgetTab({
           tone="success"
           value={formatMoney(budgetSaleTotal)}
         />
-        <MetricCard icon={<Calculator size={18} strokeWidth={1.9} />} label="Margen estimado" meta="Venta - costo" tone={budgetEstimatedMargin < 0 ? "danger" : "warning"} value={formatMoney(budgetEstimatedMargin)} />
+        <MetricCard icon={<Calculator size={18} strokeWidth={1.9} />} label="Margen estimado" meta="Venta - costo" tone={budgetEstimatedMargin < 0 ? "danger" : "warning"} value={unpriced ? "Pendiente" : formatMoney(budgetEstimatedMargin)} />
         <MetricCard icon={<Factory size={18} strokeWidth={1.9} />} label="Costo real actual" meta="Materiales + horas" tone="danger" value={formatMoney(projectActualCost)} />
         <MetricCard
           icon={<TriangleAlert size={18} strokeWidth={1.9} />}
           label="Variación contra real"
           meta={hasDetailedBudget ? "Costo calculado - costo real" : "Presupuesto de referencia - costo real"}
-          tone={varianceAgainstActual < 0 ? "danger" : "success"}
-          value={formatMoney(varianceAgainstActual)}
+          tone={unpriced ? "neutral" : varianceAgainstActual < 0 ? "danger" : "success"}
+          value={unpriced ? "Pendiente" : formatMoney(varianceAgainstActual)}
         />
       </section>
 
@@ -1796,7 +1797,7 @@ export default function PMProjectBudgetTab({
                   <MetricCard icon={<PackageOpen size={18} strokeWidth={1.9} />} label="Costo unitario" meta="Materiales + mano de obra" tone="info" value={formatMoney(selectedOperationalItem.costo_unitario ?? 0)} />
                   <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Precio unitario" meta="Venta por unidad" tone="success" value={formatMoney(selectedOperationalItem.precio_unitario ?? 0)} />
                   <MetricCard icon={<Calculator size={18} strokeWidth={1.9} />} label="Margen aplicado (%)" meta="Porcentaje configurado" tone="warning" value={formatPercent(selectedOperationalItem.margen_pct ?? 0)} />
-                  <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Margen en pesos" meta="Venta - costo" tone={selectedOperationalItemMarginAmount < 0 ? "danger" : "success"} value={formatMoney(selectedOperationalItemMarginAmount)} />
+                  <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Margen en pesos" meta="Venta - costo" tone={selectedOperationalItemMarginAmount < 0 ? "danger" : "success"} value={numericValue(selectedOperationalItem.subtotal_costo) === 0 ? "Pendiente" : formatMoney(selectedOperationalItemMarginAmount)} />
                   <MetricCard icon={<ClipboardList size={18} strokeWidth={1.9} />} label="Cantidad" meta="Volumen de partida" tone="neutral" value={formatNumber(selectedOperationalItem.cantidad ?? 0)} />
                   <MetricCard icon={<Factory size={18} strokeWidth={1.9} />} label="Costo de la partida" meta="Cantidad × costo unitario" tone="info" value={formatMoney(selectedOperationalItem.subtotal_costo ?? 0)} />
                   <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Venta de la partida" meta="Cantidad × precio unitario" tone="success" value={formatMoney(selectedOperationalItem.subtotal_venta ?? 0)} />
@@ -1929,7 +1930,7 @@ export default function PMProjectBudgetTab({
                   <strong>Costo calculado</strong>
                   <span>{hasDetailedBudget ? "Presupuesto detallado activo" : "Presupuesto de referencia"}</span>
                 </div>
-                <strong>{formatMoney(comparisonBudget)}</strong>
+                <strong>{unpriced ? "Sin definir" : formatMoney(comparisonBudget)}</strong>
               </div>
               <div className="pm-detail-list-item">
                 <div>
@@ -1957,14 +1958,14 @@ export default function PMProjectBudgetTab({
                   <strong>Variación</strong>
                   <span>{hasDetailedBudget ? "Costo calculado - costo real" : "Referencia - costo real"}</span>
                 </div>
-                <strong>{formatMoney(varianceAgainstActual)}</strong>
+                <strong>{unpriced ? "Pendiente" : formatMoney(varianceAgainstActual)}</strong>
               </div>
               <div className="pm-detail-list-item">
                 <div>
                   <strong>Consumo del presupuesto</strong>
                   <span>Porcentaje usado hasta hoy</span>
                 </div>
-                <strong>{formatPercent(vsActual?.porcentaje_consumido ?? 0)}</strong>
+                <strong>{unpriced ? "Pendiente" : formatPercent(vsActual?.porcentaje_consumido ?? 0)}</strong>
               </div>
             </div>
           </DataCard>

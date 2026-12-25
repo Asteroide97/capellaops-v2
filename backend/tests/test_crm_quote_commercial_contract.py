@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal as D
 import json
 from types import SimpleNamespace
@@ -22,6 +22,11 @@ from tests import test_inventory_requisition_list as fixtures
 
 class CrmQuoteCommercialContractTests(unittest.TestCase):
     def setUp(self):
+        # Keep October fixtures within their validity window regardless of run date.
+        clock = patch.object(crm, "datetime", wraps=datetime)
+        self.addCleanup(clock.stop)
+        self.clock = clock.start()
+        self.clock.now.return_value = datetime(2026, 10, 6, tzinfo=timezone.utc)
         fixtures.InventoryRequisitionListTests.setUp(self)
         self.db.add(Plan(code='total', name='Synthetic CRM', modules=['crm']))
         self.company.plan_code = 'total'
@@ -46,6 +51,13 @@ class CrmQuoteCommercialContractTests(unittest.TestCase):
     def edit(self, quote_id, **data):
         return routes.crm_update_quote(quote_id, CRMCotizacionUpdate(**data),
             request=SimpleNamespace(client=None), context=SimpleNamespace(empresa=self.company, user=self.user), db=self.db)
+
+    def test_expired_draft_still_blocks_edit(self):
+        quote = self.create()
+        self.clock.now.return_value = datetime(2026, 10, 16, tzinfo=timezone.utc)
+        with self.assertRaises(HTTPException) as error:
+            self.edit(quote.id, titulo="Expired")
+        self.assertEqual(error.exception.status_code, 400)
 
     def test_date_storage_api_listing_detail_and_pdf_are_the_same_civil_day(self):
         quote = self.create()

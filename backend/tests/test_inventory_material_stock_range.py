@@ -61,7 +61,7 @@ class MaterialStockRangeTests(unittest.TestCase):
         return status, json.loads(content)
 
     def test_valid_equal_and_default_schema_ranges(self):
-        for minimum, maximum in [('2', '100'), ('100', '100'), ('0', '0')]:
+        for minimum, maximum in [('2', '100'), ('100', '100'), ('0', '0'), ('2', '0')]:
             with self.subTest(minimum=minimum, maximum=maximum):
                 for schema in [MaterialCreateRequest, MaterialUpdateRequest]:
                     fields = {'stock_minimo': minimum, 'stock_maximo': maximum}

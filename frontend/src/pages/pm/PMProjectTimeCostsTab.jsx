@@ -1,3 +1,4 @@
+import { projectBudgetView } from "./projectBudgetView";
 import { useEffect, useMemo, useState } from "react";
 import { AlarmClockCheck, BadgeDollarSign, Clock3, Plus, TriangleAlert } from "lucide-react";
 
@@ -166,13 +167,12 @@ export default function PMProjectTimeCostsTab({
         descripcion: timeEntryForm.descripcion.trim() || null,
       };
 
-      if (editingTimeEntry?.id) {
-        await updatePmTimeEntry({ timeEntryId: editingTimeEntry.id, token, empresaId, payload });
-        setSuccess("Registro de horas actualizado.");
-      } else {
-        await createPmProjectTimeEntry({ projectId, token, empresaId, payload });
-        setSuccess("Horas registradas.");
-      }
+      const entry = editingTimeEntry?.id
+        ? await updatePmTimeEntry({ timeEntryId: editingTimeEntry.id, token, empresaId, payload })
+        : await createPmProjectTimeEntry({ projectId, token, empresaId, payload });
+      setSuccess(entry.fuente_tarifa === "sin_tarifa"
+        ? "Horas guardadas sin tarifa. Su costo quedó en cero. Configurar una tarifa después no modifica este registro."
+        : editingTimeEntry?.id ? "Registro de horas actualizado." : "Horas registradas.");
 
       await loadTimeCostsTab();
       await onChanged?.();
@@ -200,6 +200,7 @@ export default function PMProjectTimeCostsTab({
     }
   }
 
+  const budgetView = projectBudgetView(costs, project);
   if (loading) {
     return <div className="screen-center">Cargando tiempo y costos...</div>;
   }
@@ -222,7 +223,7 @@ export default function PMProjectTimeCostsTab({
         </div>
       ) : null}
 
-      {Number(costs?.presupuesto_estimado ?? 0) > 0 && Number(costs?.costo_total_real ?? 0) > Number(costs?.presupuesto_estimado ?? 0) ? (
+      {budgetView.amount > 0 && budgetView.variance < 0 ? (
         <div className="inventory-form-note inventory-form-note-danger">
           <strong>Presupuesto excedido</strong>
           <p className="table-note">El costo real ya supera el presupuesto estimado.</p>
@@ -234,8 +235,8 @@ export default function PMProjectTimeCostsTab({
         <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Costo horas real" meta="Labor acumulada" tone="success" value={formatMoney(costs?.costo_horas_real ?? 0)} />
         <MetricCard icon={<TriangleAlert size={18} strokeWidth={1.9} />} label="Horas sin tarifa" meta="Requieren configuración" tone={Number(costs?.horas_sin_tarifa ?? 0) > 0 ? "warning" : "neutral"} value={formatNumber(costs?.horas_sin_tarifa ?? 0)} />
         <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Costo total real" meta="Materiales + horas" tone="warning" value={formatMoney(costs?.costo_total_real ?? 0)} />
-        <MetricCard icon={<AlarmClockCheck size={18} strokeWidth={1.9} />} label="Presupuesto estimado" meta="Base del proyecto" tone="neutral" value={formatMoney(costs?.presupuesto_estimado ?? project?.presupuesto_estimado ?? 0)} />
-        <MetricCard icon={<TriangleAlert size={18} strokeWidth={1.9} />} label="Variación presupuesto" meta="Presupuesto - costo real" tone={Number(costs?.variacion_presupuesto ?? 0) < 0 ? "danger" : "success"} value={formatMoney(costs?.variacion_presupuesto ?? 0)} />
+        <MetricCard icon={<AlarmClockCheck size={18} strokeWidth={1.9} />} label={budgetView.label} meta="Base del proyecto" tone="neutral" value={budgetView.missing ? "Sin definir" : formatMoney(budgetView.amount)} />
+        <MetricCard label="Variación" meta={budgetView.comparison} tone={budgetView.tone} value={budgetView.missing ? "Pendiente" : formatMoney(budgetView.variance)} />
       </section>
 
       <DataCard
@@ -395,7 +396,7 @@ export default function PMProjectTimeCostsTab({
           <div className="inventory-form-note">
             <strong>Tarifa aplicada al guardar</strong>
             <p className="table-note">
-              El backend resuelve la tarifa por usuario primero y, si no existe, usa la tarifa por rol. Si no encuentra ninguna, el costo queda en 0.
+              Se usa la tarifa del usuario o, en su ausencia, la de su rol. Sin tarifa se guardará un costo de cero. Configúrala antes de guardar para conservar el costo correcto.
             </p>
           </div>
         </form>

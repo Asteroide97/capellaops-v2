@@ -1125,7 +1125,7 @@ export default function MaterialsPage() {
                 />
               </Field>
 
-              <Field hint="Vacío se guarda como 0." label="Stock máximo, opcional">
+              <Field hint="Vacío o cero indica que no hay límite máximo." label="Stock máximo, opcional">
                 <input
                   aria-describedby={stockRangeError ? "material-stock-range-error" : undefined}
                   aria-invalid={Boolean(stockRangeError)}

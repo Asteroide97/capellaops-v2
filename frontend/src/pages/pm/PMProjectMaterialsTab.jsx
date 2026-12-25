@@ -274,6 +274,8 @@ export default function PMProjectMaterialsTab({
   const requisitions = projectRequisitions ?? [];
   const requisitionDetail = requisitionDetailModal.data;
   const canOperate = canEdit && projectEditable;
+  const activeForConsumption = project?.activo && project.estatus?.toLowerCase() === "activo";
+  const canConsume = canOperate && activeForConsumption;
   const stockMap = useMemo(() => buildMaterialStockMap(stockItems), [stockItems]);
 
   const filteredMaterials = useMemo(() => {
@@ -610,6 +612,11 @@ export default function PMProjectMaterialsTab({
 
   async function handleSaveMovement(event) {
     event.preventDefault();
+    if (movementModalState.mode === "consume" && !canConsume) {
+      closeMovementModal(true);
+      setError("El consumo requiere permisos de edición y un proyecto activo.");
+      return;
+    }
     setSaving(true);
     setError("");
     setSuccess("");
@@ -719,6 +726,7 @@ export default function PMProjectMaterialsTab({
         </p>
       </div>
 
+      {!activeForConsumption && <p className="table-note">Activa el proyecto para consumir materiales.</p>}
       <DataCard
         actions={
           <div className="inventory-actions">
@@ -731,7 +739,7 @@ export default function PMProjectMaterialsTab({
               Crear requisición
             </ActionButton>
             <ActionButton
-              disabled={!canOperate}
+              disabled={!canConsume}
               icon={<PackageMinus size={16} strokeWidth={1.9} />}
               onClick={() => openMovementModal("consume")}
               type="button"
@@ -807,7 +815,7 @@ export default function PMProjectMaterialsTab({
                         </ActionButton>
                         {canOperate ? (
                           <>
-                            <ActionButton onClick={() => openMovementModal("consume", { plan })} size="sm" type="button">
+                            <ActionButton disabled={!canConsume} onClick={() => openMovementModal("consume", { plan })} size="sm" type="button">
                               Consumir
                             </ActionButton>
                             <ActionButton

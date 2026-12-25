@@ -186,7 +186,7 @@ export function AuthProvider({ children }) {
       },
     });
 
-    setNotice(employee ? "Invitación aceptada. Tu cuenta está activa." : "Empresa creada correctamente.");
+    setNotice(employee ? "Invitación aceptada. Tu cuenta está activa." : "");
     persistSession(response.access_token, response.empresa.id);
     await hydrateSession(response.access_token, response.empresa.id);
   }

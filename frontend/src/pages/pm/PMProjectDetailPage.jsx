@@ -1,3 +1,4 @@
+import { projectBudgetView } from "./projectBudgetView";
 ﻿import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -1044,11 +1045,7 @@ export default function PMProjectDetailPage() {
     () => sortByDateDesc(projectMaterials?.consumptions ?? [], "created_at").slice(0, 5),
     [projectMaterials],
   );
-  const projectBudgetContext = projectCosts?.budget_context ?? null;
-  const hasDetailedBudget = Boolean(projectBudgetContext?.has_detailed_budget);
-  const displayedProjectBudget = hasDetailedBudget
-    ? Number(projectCosts?.presupuesto_detallado_costo ?? 0)
-    : Number(projectBudgetContext?.reference_budget ?? projectCosts?.presupuesto_estimado ?? project?.presupuesto_estimado ?? 0);
+  const budgetView = projectBudgetView(projectCosts, project);
   const membershipRole = String(membership?.role ?? "").toLowerCase();
   const isSuperadmin = Boolean(user?.is_superadmin);
   const canManagePmUi = canManagePmRole(membershipRole, isSuperadmin);
@@ -1715,8 +1712,8 @@ export default function PMProjectDetailPage() {
             <strong>{safeDisplayText(formatPmCalendarDate(project.fecha_fin_planificada), "—")}</strong>
           </div>
           <div className="pm-project-header-item">
-            <span>{hasDetailedBudget ? "Presupuesto detallado" : "Presupuesto de referencia"}</span>
-            <strong>{formatMoney(displayedProjectBudget)}</strong>
+            <span>{budgetView.detailed ? "Venta presupuestada" : budgetView.label}</span>
+            <strong>{formatMoney(budgetView.detailed ? budgetView.sale : budgetView.reference)}</strong>
           </div>
         </div>
       </PageHeader>
@@ -1738,17 +1735,17 @@ export default function PMProjectDetailPage() {
         <MetricCard icon={<BadgeDollarSign size={18} strokeWidth={1.9} />} label="Costo total real" meta="Materiales + horas" tone="danger" value={formatMoney(projectCosts?.costo_total_real ?? 0)} />
         <MetricCard
           icon={<BadgeDollarSign size={18} strokeWidth={1.9} />}
-          label="Presupuesto"
-          meta={hasDetailedBudget ? "Presupuesto detallado" : "Presupuesto de referencia"}
+          label={budgetView.label}
+          meta={budgetView.missing ? "Agrega costos a las partidas" : "Base de comparación"}
           tone="neutral"
-          value={formatMoney(displayedProjectBudget)}
+          value={budgetView.missing ? "Sin definir" : formatMoney(budgetView.amount)}
         />
         <MetricCard
           icon={<Gauge size={18} strokeWidth={1.9} />}
           label="Variación"
-          meta={hasDetailedBudget ? "Presupuesto detallado - costo real" : "Presupuesto de referencia - costo real"}
-          tone={Number((hasDetailedBudget ? projectCosts?.variacion_vs_presupuesto_detallado : projectCosts?.variacion_presupuesto) ?? 0) < 0 ? "danger" : "success"}
-          value={formatMoney((hasDetailedBudget ? projectCosts?.variacion_vs_presupuesto_detallado : projectCosts?.variacion_presupuesto) ?? 0)}
+          meta={budgetView.comparison}
+          tone={budgetView.tone}
+          value={budgetView.missing ? "Pendiente" : formatMoney(budgetView.variance)}
         />
       </section>
 
@@ -1942,10 +1939,10 @@ export default function PMProjectDetailPage() {
               <MetricCard label="Materiales reales" meta="Consumo" tone="success" value={formatMoney(projectCosts?.costo_materiales_real ?? 0)} />
               <MetricCard label="Horas reales" meta="Labor" tone="info" value={formatMoney(projectCosts?.costo_horas_real ?? 0)} />
               <MetricCard label="Total real" meta="Proyecto" tone="warning" value={formatMoney(projectCosts?.costo_total_real ?? 0)} />
-              <MetricCard label="Presupuesto detallado" meta={projectCosts?.presupuesto_origen === "detallado" ? "Activo" : "Sin detalle"} tone="neutral" value={formatMoney(projectCosts?.presupuesto_detallado_costo ?? 0)} />
+              <MetricCard label={budgetView.label} meta="Base de comparación" tone="neutral" value={budgetView.missing ? "Sin definir" : formatMoney(budgetView.amount)} />
               <MetricCard label="Venta esperada" meta="Presupuesto detallado" tone="success" value={formatMoney(projectCosts?.presupuesto_detallado_venta ?? 0)} />
-              <MetricCard label="Margen esperado" meta="Venta - costo" tone={Number(projectCosts?.margen_estimado ?? 0) < 0 ? "danger" : "info"} value={formatMoney(projectCosts?.margen_estimado ?? 0)} />
-              <MetricCard label="Variación" meta={projectCosts?.presupuesto_origen === "detallado" ? "Detalle - costo real" : "Presupuesto - costo real"} tone={Number((projectCosts?.presupuesto_origen === "detallado" ? projectCosts?.variacion_vs_presupuesto_detallado : projectCosts?.variacion_presupuesto) ?? 0) < 0 ? "danger" : "success"} value={formatMoney((projectCosts?.presupuesto_origen === "detallado" ? projectCosts?.variacion_vs_presupuesto_detallado : projectCosts?.variacion_presupuesto) ?? 0)} />
+              <MetricCard label="Margen esperado" meta="Venta - costo" tone={Number(projectCosts?.margen_estimado ?? 0) < 0 ? "danger" : "info"} value={budgetView.missing ? "Pendiente" : formatMoney(projectCosts?.margen_estimado ?? 0)} />
+              <MetricCard label="Variación" meta={budgetView.comparison} tone={budgetView.tone} value={budgetView.missing ? "Pendiente" : formatMoney(budgetView.variance)} />
               <MetricCard label="Horas sin tarifa" meta="Pendiente por resolver" tone={Number(projectCosts?.horas_sin_tarifa ?? 0) > 0 ? "warning" : "neutral"} value={formatNumber(projectCosts?.horas_sin_tarifa ?? 0)} />
             </div>
           </DataCard>

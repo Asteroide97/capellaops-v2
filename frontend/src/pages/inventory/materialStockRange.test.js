@@ -5,12 +5,12 @@ import { runInNewContext } from 'node:vm';
 import { getMaterialStockRangeError, MATERIAL_STOCK_RANGE_ERROR } from './materialStockRange.js';
 
 test('valid and equal ranges are allowed', () => {
-  for (const [minimum, maximum] of [['2', '100'], ['100', '100'], ['0', '0'], ['', '100'], ['', ''], ['02.0000', '2'], ['.1', '0.1000']]) {
+  for (const [minimum, maximum] of [['2', '100'], ['100', '100'], ['0', '0'], ['2', ''], ['2', '0.0000'], ['', '100'], ['', ''], ['02.0000', '2'], ['.1', '0.1000']]) {
     assert.equal(getMaterialStockRangeError(minimum, maximum), '');
   }
 });
-test('invalid range blocks submit including blank maximum sent as zero', () => {
-  for (const [minimum, maximum] of [['101', '100'], ['2', ''], ['0.1001', '0.1'], ['99999999999999.0002', '99999999999999.0001']]) {
+test('invalid range blocks submit for a positive maximum', () => {
+  for (const [minimum, maximum] of [['101', '100'], ['0.1001', '0.1'], ['99999999999999.0002', '99999999999999.0001']]) {
     assert.equal(getMaterialStockRangeError(minimum, maximum), 'El stock mínimo no puede ser mayor que el stock máximo.');
   }
 });

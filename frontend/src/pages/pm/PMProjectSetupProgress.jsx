@@ -93,7 +93,7 @@ export default function PMProjectSetupProgress({
       available: true,
       warning: Boolean(budget && !hasDetailedBudget),
       note: hasDetailedBudget
-        ? `${activeParts.length} partidas listas · ${formatMoney(budget.total_venta ?? budget.total_costo ?? 0)}`
+        ? `${activeParts.length} ${activeParts.length === 1 ? "partida lista" : "partidas listas"} · Venta ${formatMoney(budget.total_venta ?? 0)}`
         : activeImport
           ? "Hay una revisión de Excel guardada para continuar."
         : budget

@@ -259,6 +259,13 @@ export default function PurchaseOrdersPage() {
     return response;
   }
 
+  async function refreshAfterChange() {
+    const results = await Promise.allSettled([loadOrderList(filters), loadPendingReport()]);
+    if (results.some((result) => result.status === "rejected")) {
+      setError("Cambio guardado. Actualiza la vista para consultar las órdenes y recepciones pendientes.");
+    }
+  }
+
   async function loadOrderDocument(orderId) {
     const response = await getPurchaseOrderDetail({ orderId, token, empresaId });
     setSelectedOrder(response);
@@ -613,7 +620,7 @@ export default function PurchaseOrdersPage() {
         finalOrder = await issuePurchaseOrder({ orderId: headerResponse.id, token, empresaId });
       }
 
-      await loadOrderList(filters);
+      await refreshAfterChange();
       setSelectedOrder(finalOrder);
       setDetailOpen(true);
       setEditorOpen(false);
@@ -647,7 +654,7 @@ export default function PurchaseOrdersPage() {
       const response = await issuePurchaseOrder({ orderId, token, empresaId });
       setSelectedOrder(response);
       setDetailOpen(true);
-      await loadOrderList(filters);
+      await refreshAfterChange();
       setSuccess(`OC ${response.folio} emitida correctamente.`);
     } catch (requestError) {
       setError(requestError.message || "No se pudo emitir la orden de compra.");
@@ -668,7 +675,7 @@ export default function PurchaseOrdersPage() {
       const response = await cancelPurchaseOrder({ orderId, token, empresaId });
       setSelectedOrder(response);
       setDetailOpen(true);
-      await loadOrderList(filters);
+      await refreshAfterChange();
       setSuccess(`OC ${response.folio} cancelada.`);
     } catch (requestError) {
       setError(requestError.message || "No se pudo cancelar la orden de compra.");
@@ -724,7 +731,7 @@ export default function PurchaseOrdersPage() {
       setReceiveOpen(false);
       setDetailOpen(true);
       setReceiveForm(defaultReceiveForm);
-      await Promise.all([loadOrderList(filters), loadPendingReport()]);
+      await refreshAfterChange();
       setSuccess("Recepción registrada y entrada a inventario creada.");
     } catch (requestError) {
       setError(requestError.message || "No se pudo registrar la recepción.");

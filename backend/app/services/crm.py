@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, desc, func, or_, select
+from sqlalchemy import and_, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
@@ -42,7 +42,10 @@ from app.schemas.crm import (
 )
 from app.services.access import can_access_module
 from app.services.inventory import apply_text_search, count_rows, normalize_optional_text, normalize_required_text
-from app.services.pm import PMContext, create_project, get_or_create_pm_config
+from app.services.pm import (
+    PMContext, calculate_budget_sale_amount, can_manage_pm, create_budget_item,
+    create_project, create_project_budget, get_or_create_pm_config, quantize_money, quantize_rate,
+)
 from app.services.pos import create_sale
 
 
@@ -1907,6 +1910,34 @@ def build_pm_context_for_quote_conversion(
     )
 
 
+def _import_quote_budget(db, pm_context, quote, project, ip_address):
+    lines = sorted(quote.items, key=lambda row: (row.orden or 0, row.id))
+    if not lines:
+        raise HTTPException(status_code=409, detail="La cotización no tiene partidas.")
+    budget = create_project_budget(
+        db, pm_context, project_id=project.id, nombre=f"Cotización {quote.folio}",
+        moneda=quote.moneda, indirectos_pct=ZERO, ip_address=ip_address,
+        notas="Venta neta sin impuestos. Completa los costos antes de evaluar el margen.",
+    )
+    sale_total = ZERO
+    for position, line in enumerate(lines, 1):
+        if line.empresa_id != project.empresa_id or line.cotizacion_id != quote.id or line.cantidad <= ZERO:
+            raise HTTPException(status_code=409, detail="Partida de cotización inválida.")
+        # CRM stores the discount per line. PM stores a four-decimal net unit price.
+        price = quantize_rate(line.subtotal / line.cantidad)
+        sale_total += quantize_money(line.subtotal)
+        if calculate_budget_sale_amount(line.cantidad, price) != quantize_money(line.subtotal):
+            raise HTTPException(status_code=409, detail=f"Revisa el descuento de la partida {position}. No se puede conservar su importe en PM.")
+        create_budget_item(
+            db, pm_context, budget_id=budget.id, parent_id=None, codigo=f"COT-{position:04d}",
+            nombre=line.descripcion[:180], descripcion=line.descripcion, tipo="partida",
+            unidad=None, cantidad=line.cantidad, margen_pct=ZERO,
+            precio_unitario_manual=price, orden=position, ip_address=ip_address,
+        )
+    if sale_total != quantize_money(quote.subtotal):
+        raise HTTPException(status_code=409, detail="Revisa el redondeo de las partidas. El total de PM difiere de la cotización.")
+
+
 def convert_crm_quote_to_project(
     db: Session,
     *,
@@ -1972,8 +2003,19 @@ def convert_crm_quote_to_project(
     project.crm_contacto_id = quote.contacto_id
     project.updated_by = user.id
 
-    quote.proyecto_pm_id = project.id
-    quote.convertida_a_proyecto_at = datetime.now(timezone.utc)
+    # Claim the conversion in the same transaction as project and budget creation.
+    claimed = db.execute(
+        update(CRMCotizacion).where(
+            CRMCotizacion.id == quote.id, CRMCotizacion.empresa_id == empresa.id,
+            CRMCotizacion.proyecto_pm_id.is_(None), CRMCotizacion.estatus == "aceptada",
+            CRMCotizacion.activo.is_(True),
+        ).values(proyecto_pm_id=project.id, convertida_a_proyecto_at=datetime.now(timezone.utc))
+    )
+    if claimed.rowcount != 1:
+        raise HTTPException(status_code=409, detail="Cotización convertida o modificada. Actualiza la vista.")
+    imported = can_manage_pm(pm_context)
+    if imported:
+        _import_quote_budget(db, pm_context, quote, project, ip_address)
     db.flush()
 
     create_audit_log(
@@ -1989,7 +2031,8 @@ def convert_crm_quote_to_project(
     return CRMCotizacionConversionResponse(
         ok=True,
         project_id=project.id,
-        message="Proyecto creado desde cotizacion.",
+        message=("Proyecto creado con partidas de venta sin impuestos. Completa los costos en PM."
+                 if imported else "Proyecto creado sin partidas. Se requieren permisos para gestionar presupuestos."),
     )
 
 

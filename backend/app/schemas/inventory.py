@@ -166,7 +166,7 @@ class InventorySummaryResponse(BaseModel):
 
 
 def validate_material_stock_range(stock_minimo: Decimal | None, stock_maximo: Decimal | None) -> None:
-    if stock_minimo is not None and stock_maximo is not None and stock_minimo > stock_maximo:
+    if stock_minimo is not None and stock_maximo is not None and 0 < stock_maximo < stock_minimo:
         raise ValueError("El stock mínimo no puede ser mayor que el stock máximo.")
 
 

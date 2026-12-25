@@ -1262,7 +1262,7 @@ export default function CrmQuotesView({
               {quoteDetail.estatus === "aceptada" ? (
                 <div className="inventory-detail-grid">
                   <p className="inventory-form-span-2">
-                    <strong>Estado de conversion:</strong> Esta cotizacion ya puede convertirse a proyecto PM.
+                    <strong>Estado de conversion:</strong> {quoteDetail.proyecto_pm_id ? "Proyecto ya creado." : "Puedes crear el proyecto."}
                   </p>
                   <div className="inventory-form-span-2 inventory-actions">
                     {quoteDetail.proyecto_pm_id ? (
@@ -1293,7 +1293,7 @@ export default function CrmQuotesView({
                   </div>
                   {quoteDetail.proyecto_pm_id ? (
                     <>
-                      <p><strong>Proyecto PM:</strong> {safeDisplayText(quoteDetail.proyecto_pm_id, "Proyecto registrado")}</p>
+                      <p><strong>Proyecto PM:</strong> Registrado</p>
                       <p>
                         <strong>Fecha conversion proyecto:</strong>{" "}
                         {safeDisplayText(
@@ -1306,7 +1306,7 @@ export default function CrmQuotesView({
                   )}
                   {quoteDetail.venta_pos_id ? (
                     <>
-                      <p><strong>Venta POS:</strong> {safeDisplayText(quoteDetail.venta_pos_id, "Venta registrada")}</p>
+                      <p><strong>Venta POS:</strong> Registrada</p>
                       <p>
                         <strong>Fecha conversion venta:</strong>{" "}
                         {safeDisplayText(

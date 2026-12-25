@@ -39,7 +39,7 @@ export default function FirstWarehouseSetupPage() {
       await refreshSession();
       navigate("/empresa/perfil?onboarding=1", { replace: true });
     } catch (requestError) {
-      setError(requestError.message || "No se pudo crear el almacen inicial.");
+      setError(requestError.message || "No se pudo crear el almacén inicial.");
     } finally {
       setLoading(false);
     }
@@ -51,21 +51,21 @@ export default function FirstWarehouseSetupPage() {
         <InvitationEntry />
         <form onSubmit={handleSubmit} className="inventory-modal-form">
         <div>
-          <p className="eyebrow">Setup inicial</p>
-          <h2>Configura tu primer almacen</h2>
+          <p className="eyebrow">Configuración inicial</p>
+          <h2>Configura tu primer almacén</h2>
           <p>
-            El registro crea la empresa y tu usuario owner. El siguiente paso es crear
-            el primer almacen para comenzar a operar inventario.
+            Ya eres propietario de la empresa. Crea
+            el primer almacén para comenzar a operar inventario.
           </p>
         </div>
 
         <div className="security-note">
           <strong>Inventario</strong>
-          <span>{onboardingMessage || "Crea tu primer almacen para comenzar."}</span>
+          <span>{onboardingMessage || "Crea tu primer almacén para comenzar."}</span>
         </div>
 
         <div className="security-note">
-          <strong>Branding opcional</strong>
+          <strong>Identidad visual opcional</strong>
           <span>Al continuar podrás agregar logo y datos de empresa sin bloquear el uso de la app.</span>
         </div>
 
@@ -77,7 +77,7 @@ export default function FirstWarehouseSetupPage() {
         </div>
 
         <label>
-          Nombre del almacen
+          Nombre del almacén
           <input
             onChange={(event) => setForm((current) => ({ ...current, nombre: event.target.value }))}
             required
@@ -87,7 +87,7 @@ export default function FirstWarehouseSetupPage() {
         </label>
 
         <label>
-          Codigo
+          Código
           <input
             onChange={(event) =>
               setForm((current) => ({ ...current, codigo: event.target.value.toUpperCase() }))
@@ -112,12 +112,12 @@ export default function FirstWarehouseSetupPage() {
         {error ? <p className="form-error">{error}</p> : null}
         {isWarehouseLimitReached ? (
           <p className="form-error">
-            Tu plan permite hasta {maxWarehouses} almacen(es). Actualiza tu plan para agregar mas.
+            Tu plan permite hasta {maxWarehouses} almacén(es). Actualiza tu plan para agregar más.
           </p>
         ) : null}
 
         <button className="primary-button" disabled={loading || isWarehouseLimitReached} type="submit">
-          {loading ? "Creando..." : "Crear almacen y continuar"}
+          {loading ? "Creando..." : "Crear almacén y continuar"}
         </button>
         </form>
       </div>

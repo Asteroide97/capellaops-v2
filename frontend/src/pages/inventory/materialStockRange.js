@@ -11,6 +11,8 @@ export function getMaterialStockRangeError(minimum, maximum) {
     return [(integer || '0').replace(/^0+(?=\d)/, ''), fraction];
   });
   const [[minInteger, minFraction], [maxInteger, maxFraction]] = parts;
+  // Inventory uses zero as the sentinel for an uncapped maximum.
+  if (maxInteger === '0' && !/[1-9]/.test(maxFraction)) return '';
   const scale = Math.max(minFraction.length, maxFraction.length);
   const exceeds = minInteger.length !== maxInteger.length
     ? minInteger.length > maxInteger.length

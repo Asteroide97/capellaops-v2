@@ -331,10 +331,10 @@ export default function PMProjectWorkPlanView({
           </div>
         </div>
 
-        <DataCard subtitle="Primero define el presupuesto. Después podrás convertir sus partidas en pendientes de trabajo." title="Plan de trabajo">
+        <DataCard subtitle="Genera el plan de trabajo desde las partidas del presupuesto." title="Plan de trabajo">
           <EmptyState
             action={<ActionButton onClick={onOpenBudget} tone="primary" type="button">Ir a Presupuesto</ActionButton>}
-            note="Comienza preparando el presupuesto. Después Capella puede convertir sus partidas en pendientes para el tablero y el cronograma."
+            note="En Presupuesto, revisa las partidas o agrega las que falten y genera las tareas del proyecto."
             title="Este proyecto todavía no tiene un plan de trabajo."
           />
           {canEditTasks ? <div className="pm-workplan-manual-secondary"><ActionButton onClick={onCreateTask} type="button">Crear tarea manual</ActionButton></div> : null}
