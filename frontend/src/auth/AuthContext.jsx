@@ -180,7 +180,7 @@ export function AuthProvider({ children }) {
     const response = await apiRequest(employee ? "/auth/employee/verify" : "/auth/register/verify", {
       method: "POST",
       body: {
-        ...(employee ? { invitation_token: payload.invitation_token } : {}),
+        ...(employee ? { invitation_token: payload.invitation_token } : { campaign: payload.campaign }),
         pending_id: payload.pending_id,
         code: payload.code,
       },

@@ -51,6 +51,7 @@ class RegisterStartResponse(BaseModel):
 
 
 class RegisterVerifyRequest(BaseModel):
+    campaign: str | None = None
     pending_id: str = Field(min_length=1, max_length=64)
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 

@@ -136,6 +136,10 @@ function translateRegisterError(message) {
 
 
 export default function RegisterPage() {
+  const [campaign] = useState(() => {
+    if (navigator.doNotTrack === "1" || navigator.globalPrivacyControl) return undefined;
+    return new URLSearchParams(window.location.hash.slice(1)).get("campaign")?.slice(0, 80);
+  });
   const navigate = useNavigate();
   const { registerStart, registerVerify } = useAuth();
   const [currentStep, setCurrentStep] = useState(STEP_EMPRESA);
@@ -462,6 +466,7 @@ export default function RegisterPage() {
 
     try {
       await registerVerify({
+        campaign,
         pending_id: verification.pending_id,
         code: verification.code,
       });

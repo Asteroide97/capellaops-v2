@@ -332,6 +332,7 @@ def employee_verify(payload: EmployeeVerifyRequest, request: Request, db: Sessio
 
 
 def _verify_registration(payload, request, db):
+    from app.api.routes.commercial import campaign_key
     settings = get_settings()
     now = datetime.now(timezone.utc)
     employee = isinstance(payload, EmployeeVerifyRequest)
@@ -500,6 +501,7 @@ def _verify_registration(payload, request, db):
             metadata_json={
                 "plan_code": plan.code,
                 "modules": PLAN_CATALOG[plan.code],
+                "campaign": campaign_key(payload.campaign),
                 "masked_phone": mask_phone(pending.phone_e164, pending.country_code),
             },
         )

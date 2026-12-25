@@ -33,3 +33,11 @@ export async function verifiedTrials(fetchPage, from, until) {
 export function ratio(n, d) {
   return d ? (100 * n / d).toFixed(2) + " %" : "—";
 }
+
+export function summarize(rows) {
+  const total = {view:0, register_click:0, demo_accepted:0, verified:0};
+  for (const row of rows) {
+    for (const field of Object.keys(total)) total[field] += row[field];
+  }
+  return total;
+}
