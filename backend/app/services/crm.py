@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, desc, func, or_, select, update
+from sqlalchemy import and_, case, desc, func, or_, select, true, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
@@ -2008,7 +2008,7 @@ def convert_crm_quote_to_project(
         update(CRMCotizacion).where(
             CRMCotizacion.id == quote.id, CRMCotizacion.empresa_id == empresa.id,
             CRMCotizacion.proyecto_pm_id.is_(None), CRMCotizacion.estatus == "aceptada",
-            CRMCotizacion.activo.is_(True),
+            CRMCotizacion.activo == true(),
         ).values(proyecto_pm_id=project.id, convertida_a_proyecto_at=datetime.now(timezone.utc))
     )
     if claimed.rowcount != 1:

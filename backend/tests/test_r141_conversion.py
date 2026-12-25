@@ -2,6 +2,8 @@ import unittest
 from decimal import Decimal
 
 from fastapi import HTTPException
+from sqlalchemy import event
+from sqlalchemy.dialects import mssql
 from app.models import Plan
 from app.models.crm import CRMCotizacion, CRMCotizacionItem
 from app.models.pm import PMProyecto, PMPresupuesto, PMPresupuestoPartida
@@ -29,6 +31,25 @@ class QuoteBudgetTests(unittest.TestCase):
             self.db, empresa=self.company, user=self.user, membership_role=role,
             quote_id=self.key, nombre_proyecto=None, fecha_inicio=None, fecha_fin_estimada=None, ip_address=None,
         )
+
+    def test_conversion_compiles_for_azure_sql(self):
+        statements = []
+
+        def capture(state):
+            if state.is_update:
+                sql = str(state.statement.compile(dialect=mssql.dialect()))
+                if sql.startswith("UPDATE crm_cotizaciones "):
+                    statements.append(sql)
+
+        event.listen(self.db, "do_orm_execute", capture)
+        try:
+            self.convert()
+        finally:
+            event.remove(self.db, "do_orm_execute", capture)
+        self.assertEqual(len(statements), 1)
+        self.assertIn("crm_cotizaciones.activo = 1", statements[0])
+        self.assertIn("crm_cotizaciones.proyecto_pm_id IS NULL", statements[0])
+        self.assertIn("crm_cotizaciones.empresa_id =", statements[0])
 
     def test_net_sale_and_single_conversion(self):
         result = self.convert()
