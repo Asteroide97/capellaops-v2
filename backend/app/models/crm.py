@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -23,11 +24,15 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 class CRMCliente(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "crm_clientes"
     __table_args__ = (
+        Index("ix_crm_cliente_empresa_ejecutivo", "empresa_id", "ejecutivo_user_id"),
         CheckConstraint("tipo IN ('prospecto', 'cliente', 'otro')", name="ck_crm_cliente_tipo"),
         CheckConstraint("estatus IN ('activo', 'inactivo')", name="ck_crm_cliente_estatus"),
     )
 
     empresa_id: Mapped[str] = mapped_column(ForeignKey("empresas.id"), nullable=False, index=True)
+    ejecutivo_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("usuarios.id", name="fk_crm_cliente_ejecutivo"), nullable=True,
+    )
     nombre_comercial: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
     razon_social: Mapped[str | None] = mapped_column(String(200), nullable=True)
     rfc: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)

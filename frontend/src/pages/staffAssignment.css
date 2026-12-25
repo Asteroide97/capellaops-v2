@@ -1,0 +1,16 @@
+.staff-assignment {
+  display: grid; gap: .65rem; margin: .8rem 0; padding: 1rem;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--brand-soft);
+}
+.staff-assignment-row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.staff-assignment-row label { display: grid; gap: .35rem; flex: 1 1 14rem; min-width: 0; font-weight: 600; }
+.staff-assignment select, .staff-assignment button {
+  min-width: 0; min-height: 42px; font: inherit; border-radius: 8px; padding: .55rem .75rem;
+}
+.staff-assignment select { width: 100%; border: 1px solid var(--border); background: white; }
+.staff-assignment button { background: var(--brand); color: white; border: 0; cursor: pointer; font-weight: 600; }
+.staff-assignment button:disabled { opacity: .55; cursor: default; }
+.staff-assignment p, .staff-transfer { margin: 0; font-size: .88rem; line-height: 1.5; }
+.staff-assignment .staff-transfer { display: flex; align-items: start; gap: .5rem; }
+.staff-assignment input[type=checkbox] { width: 18px; min-height: 0; height: 18px; flex: none; accent-color: var(--brand); }
+.staff-assignment [role=alert] { color: #9b2727; }

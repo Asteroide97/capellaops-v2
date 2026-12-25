@@ -52,12 +52,12 @@ export const roles = [
   ["owner", "Propietario", "Configura la empresa, nombra administradores y dirige la operación."],
   ["admin", "Admin", "Gestiona cuentas operativas, caja, compras y autorizaciones en toda la empresa."],
   ["user", "Usuario", "Consulta existencias. En Pro y Total puede vender a precio de catálogo."],
-  ["cajero", "Cajero", "Vende a precio de catálogo en turno abierto e imprime el ticket. Sin retiros ni cancelaciones."],
+  ["cajero", "Cajero", "Vende a precio de catálogo, consulta sus ventas y reimprime sus tickets en almacenes asignados. Sin retiros ni cancelaciones."],
   ["almacenista", "Almacenista", "Consulta existencias, solicita material y recibe compras emitidas."],
   ["comprador", "Comprador", "Mantiene el directorio de proveedores y prepara órdenes para autorización."],
   ["supervisor", "Supervisor", "Consulta existencias e indicadores por almacén. En Pro y Total incluye ventas agregadas."],
-  ["ejecutivo_comercial", "Ejecutivo comercial", "Gestiona clientes, oportunidades y cotizaciones en Total."],
-  ["gerente_proyectos", "Gerente de proyectos", "Organiza proyectos, fechas y tareas en Total. Sin autorizaciones ni presupuestos."],
+  ["ejecutivo_comercial", "Ejecutivo comercial", "Gestiona su cartera asignada de clientes, oportunidades y cotizaciones en Total."],
+  ["gerente_proyectos", "Gerente de proyectos", "Organiza sus proyectos asignados y sus tareas en Total. Sin autorizaciones ni presupuestos."],
 ].map(([value, label, detail]) => ({ value, label, detail }));
 
 export const roleLabel = code => roles.find(row => row.value === code)?.label ?? "Sin asignar";

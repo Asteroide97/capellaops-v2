@@ -768,9 +768,11 @@ def create_client(
     notas: str | None,
     estatus: str | None,
     ip_address: str | None,
+    assign_creator: bool = False,
 ) -> CRMClientItem:
     validate_crm_access(user, empresa)
     client = CRMCliente(
+        ejecutivo_user_id=user.id if assign_creator else None,
         empresa_id=empresa.id,
         nombre_comercial=normalize_required_text(nombre_comercial, "Nombre comercial"),
         razon_social=normalize_optional_text(razon_social),

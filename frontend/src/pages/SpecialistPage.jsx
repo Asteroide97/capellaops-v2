@@ -71,6 +71,7 @@ function Commercial({ data, send }) {
   const customer = ["cliente_id","Cliente","select",choice(data.clientes,r => r.nombre_comercial)];
   const clients = new Map(data.clientes.map(r => [r.id,r.nombre_comercial]));
   return <>
+    <p className="ops-note">Solo ves tu cartera asignada. Los clientes que registres quedarán a tu cargo.</p>
     <Entry title="Nuevo cliente" fields={[["nombre_comercial","Nombre comercial"],["email","Correo","email",null,true],["telefono","Teléfono","tel",null,true]]}
       onSubmit={v => send("commercial/clients",v,"POST","Cliente registrado.")} />
     <List title="Clientes" items={data.clientes} render={row => <><strong>{row.nombre_comercial}</strong>
@@ -100,6 +101,7 @@ function Projects({ data, send }) {
   const [current, edit] = useState(null);
   const projects = new Map(data.proyectos.map(row => [row.id, row.nombre]));
   return <>
+    <p className="ops-note">Solo ves tus proyectos asignados y sus tareas. Serás responsable de los proyectos que crees.</p>
     <Entry title={current ? "Editar proyecto" : "Nuevo proyecto"} key={current?.id ?? "new"} defaults={current ?? {}}
       fields={[["nombre","Nombre"],["fecha_fin_planificada","Fin previsto","date",null,true]]}
       onSubmit={v => send(current ? "projects/"+current.id : "projects",v,current ? "PUT" : "POST","Proyecto guardado.")}>
@@ -172,7 +174,7 @@ export default function SpecialistPage({ page }) {
       success(out.folio ? text+" "+out.folio : text);
       setData(null); refresh(n => n+1);
     } catch (err) {
-      if ([401,403].includes(err.status)) setData(null);
+      if ([401,403,404].includes(err.status)) setData(null);
       fail(err.message || "No se pudo guardar el cambio.");
     } finally { lock.current=false; setBusy(false); }
   }

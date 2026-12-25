@@ -1,3 +1,4 @@
+import StaffAssignment from "../StaffAssignment";
 import { projectBudgetView } from "./projectBudgetView";
 ﻿import { useEffect, useMemo, useState } from "react";
 import {
@@ -1909,6 +1910,8 @@ export default function PMProjectDetailPage() {
             subtitle="Usuarios vinculados al proyecto activo."
             title="Equipo del proyecto"
           >
+            {canManageActiveProjectUi && <StaffAssignment kind="projects" recordId={project.id}
+              onSaved={() => loadProjectBundle({ background: true })} />}
             <ResultMeta label="miembros" loaded={members.length} total={members.length} />
             {members.length === 0 ? (
               <EmptyState compact note="Aún no se han asignado miembros." title="Sin miembros" />

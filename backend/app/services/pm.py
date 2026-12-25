@@ -4298,6 +4298,20 @@ def create_project(
     return serialize_project(db, project)
 
 
+def scoped_project_for_write(db: Session, context: PMContext, project_id: str) -> PMProyecto:
+    if context.membership_role != "gerente_proyectos":
+        return get_project_for_company(db, context.empresa_id, project_id)
+    statement = select(PMProyecto).where(
+        PMProyecto.id == project_id, PMProyecto.empresa_id == context.empresa_id,
+        PMProyecto.responsable_user_id == context.user.id, PMProyecto.activo == True,
+    ).with_hint(PMProyecto, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql").with_for_update()
+    project = db.scalar(statement.execution_options(populate_existing=True))
+    if project is None:
+        raise HTTPException(404, "Proyecto no disponible.")
+    ensure_project_is_operable(project)
+    return project
+
+
 def update_project(
     db: Session,
     pm_context: PMContext,
@@ -4322,7 +4336,9 @@ def update_project(
 ) -> PMProyectoOut:
     if pm_context.membership_role != "gerente_proyectos":
         ensure_pm_project_manage_access(pm_context, "Solo owner o admin pueden editar proyectos PM.")
-    project = get_project_for_company(db, pm_context.empresa_id, project_id)
+    project = scoped_project_for_write(db, pm_context, project_id)
+    if pm_context.membership_role == "gerente_proyectos" and responsable_user_id is not None:
+        raise HTTPException(403, "Solo la administración puede reasignar proyectos.")
     if nombre is not None:
         project.nombre = normalize_required_text(nombre, "Nombre")
     if codigo is not None:
@@ -4351,7 +4367,7 @@ def update_project(
         project.responsable_nombre_snapshot = (
             responsable.full_name if responsable else normalize_optional_text(responsable_nombre_snapshot)
         )
-    elif responsable_nombre_snapshot is not None:
+    elif responsable_nombre_snapshot is not None and not project.responsable_user_id:
         project.responsable_nombre_snapshot = normalize_optional_text(responsable_nombre_snapshot)
     if cliente_nombre_snapshot is not None:
         project.cliente_nombre_snapshot = normalize_optional_text(cliente_nombre_snapshot)
@@ -6319,7 +6335,7 @@ def create_task(
 ) -> PMTareaOut:
     ensure_pm_tasks_enabled(pm_context)
     ensure_pm_project_edit_access(pm_context)
-    project = get_project_for_company(db, pm_context.empresa_id, project_id)
+    project = scoped_project_for_write(db, pm_context, project_id)
     ensure_project_is_operable(project)
     assigned_user = get_company_member_by_user_id(db, pm_context.empresa_id, asignado_user_id)
     normalized_status = normalize_task_status(estatus)
@@ -6397,7 +6413,9 @@ def update_task(
     ensure_pm_tasks_enabled(pm_context)
     ensure_pm_project_edit_access(pm_context)
     task = get_task_for_company(db, pm_context.empresa_id, task_id)
-    project = get_project_for_company(db, pm_context.empresa_id, task.proyecto_id)
+    project = scoped_project_for_write(db, pm_context, task.proyecto_id)
+    if pm_context.membership_role == "gerente_proyectos" and not task.activo:
+        raise HTTPException(404, "Tarea no disponible.")
     ensure_project_is_operable(project)
     if titulo is not None:
         task.titulo = normalize_required_text(titulo, "Titulo")

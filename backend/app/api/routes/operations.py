@@ -12,6 +12,7 @@ from app.api.deps import TenantContext, get_tenant_context
 from app.api.routes.pos import run_pos_write
 from app.api.routes.procurement import run_inventory_write
 from app.db.session import get_db
+from app.models.pos import Venta
 from app.models.inventory import Almacen, Existencia, Material
 from app.models.procurement import OrdenCompra, OrdenCompraDetalle, Requisicion
 from app.schemas.pos import PosTicketResponse, SaleCreateLineRequest
@@ -216,3 +217,36 @@ def sale(payload: CatalogSale, request: Request, context: TenantContext = Depend
             raise HTTPException(409, "El importe de la venta cambió. Revisa los productos.")
         return pos.get_sale_ticket(db, pos.get_sale_for_company(db, tenant, saved.id))
     return run_pos_write(db, "staff_sale", register)
+
+
+
+def own_sales(db, context, almacen_id):
+    require_permission(context, "pos.own_tickets")
+    require_warehouse(db, context, almacen_id)
+    return select(Venta).where(
+        Venta.empresa_id == context.empresa.id, Venta.usuario_id == context.user.id,
+        Venta.almacen_id == almacen_id, Venta.estatus == "pagada",
+    )
+
+
+@router.get("/my-sales")
+def my_sales(almacen_id: str, offset: int = Query(0, ge=0),
+             context: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
+    query = own_sales(db, context, almacen_id).with_only_columns(
+        Venta.id, Venta.folio, Venta.paid_at, Venta.total)
+    rows = db.execute(query.order_by(Venta.paid_at.desc(), Venta.id.desc()).offset(offset).limit(26)).mappings().all()
+    return {"items": [dict(row) for row in rows[:25]], "more": len(rows) > 25}
+
+
+@router.get("/my-sales/{sale_id}/ticket")
+def my_ticket(sale_id: str, almacen_id: str,
+              context: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
+    sale = db.scalar(own_sales(db, context, almacen_id).where(Venta.id == sale_id))
+    if not sale:
+        raise HTTPException(404, "Ticket no disponible.")
+    ticket = pos.get_sale_ticket(db, sale)
+    return ticket.model_dump(include={
+        "empresa": True, "almacen": True, "folio": True, "fecha": True, "total": True,
+        "metodo_pago": True, "monto_recibido": True, "cambio": True,
+        "productos": {"__all__": {"nombre", "cantidad", "precio_unitario", "total_linea"}},
+    })

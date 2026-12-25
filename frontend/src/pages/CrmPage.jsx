@@ -1,3 +1,4 @@
+import StaffAssignment from "./StaffAssignment";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -2717,6 +2718,7 @@ export default function CrmPage() {
                 )}
                 title={clientDisplayName(clientDetail)}
               />
+              <StaffAssignment kind="clients" recordId={clientDetail.id} />
               <div className="inventory-detail-grid">
                 <p><strong>Razon social:</strong> {safeDisplayText(clientDetail.razon_social, "Sin razon social")}</p>
                 <p><strong>RFC:</strong> {safeDisplayText(clientDetail.rfc, "Sin RFC")}</p>

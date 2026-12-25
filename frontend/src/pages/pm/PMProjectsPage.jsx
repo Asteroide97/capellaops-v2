@@ -488,8 +488,9 @@ export default function PMProjectsPage() {
               />
             </Field>
             {editingProject ? (
-              <Field label="Responsable">
+              <Field label="Nombre de referencia" hint="Asigna el acceso en Vista general → Equipo del proyecto.">
                 <input
+                  disabled={Boolean(editingProject.responsable_user_id)}
                   onChange={(event) => setProjectForm((current) => ({ ...current, responsable_nombre_snapshot: event.target.value }))}
                   type="text"
                   value={projectForm.responsable_nombre_snapshot}

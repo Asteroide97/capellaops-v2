@@ -9,13 +9,15 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import EmailStr, Field
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_, update
 from sqlalchemy.orm import Session
 
+from app.api.routes.invitations import locked
 from app.api.deps import TenantContext, get_tenant_context
 from app.api.routes import crm, pm, procurement as purchases
 from app.api.routes.operations import StrictRequest, Item
 from app.db.session import get_db
+from app.models import EmpresaUsuario, Usuario, AuditLog
 from app.models.crm import CRMCliente, CRMOportunidad, CRMCotizacion
 from app.models.inventory import Material, Existencia
 from app.models.pm import PMProyecto, PMTarea
@@ -159,20 +161,42 @@ class Quote(StrictRequest):
     items: list[QuoteLine] = Field(min_length=1, max_length=100)
 
 
+def assigned_clients(ctx):
+    return select(CRMCliente.id).where(
+        CRMCliente.empresa_id == ctx.empresa.id, CRMCliente.estatus == "activo",
+        CRMCliente.ejecutivo_user_id == ctx.user.id,
+    )
+
+
+def require_client(db, ctx, client_id):
+    query = assigned_clients(ctx).where(CRMCliente.id == client_id).with_for_update().with_hint(
+        CRMCliente, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql")
+    if not db.scalar(query):
+        raise HTTPException(404, "Cliente no disponible.")
+
+
 @router.get("/commercial")
 def commercial(ctx=Depends(executive), db: Session = Depends(get_db)):
     tenant = ctx.empresa.id
+    clients = assigned_clients(ctx)
+    opportunities = select(CRMOportunidad.id).where(
+        CRMOportunidad.empresa_id == tenant, CRMOportunidad.responsable_user_id == ctx.user.id,
+        CRMOportunidad.activa == True, CRMOportunidad.cliente_id.in_(clients),
+    )
     return {
         "clientes": records(db, select(CRMCliente.id, CRMCliente.nombre_comercial, CRMCliente.email, CRMCliente.telefono)
-                            .where(CRMCliente.empresa_id == tenant, CRMCliente.estatus == "activo")
+                            .where(CRMCliente.id.in_(clients))
                             .order_by(CRMCliente.nombre_comercial)),
         "oportunidades": records(db, select(CRMOportunidad.id, CRMOportunidad.cliente_id, CRMOportunidad.titulo,
                                          CRMOportunidad.etapa, CRMOportunidad.monto_estimado)
-                                 .where(CRMOportunidad.empresa_id == tenant, CRMOportunidad.activa == True)
+                                 .where(CRMOportunidad.id.in_(opportunities))
                                  .order_by(CRMOportunidad.created_at.desc()).limit(100)),
         "cotizaciones": records(db, select(CRMCotizacion.folio, CRMCotizacion.titulo, CRMCotizacion.cliente_id,
                                          CRMCotizacion.total, CRMCotizacion.moneda, CRMCotizacion.estatus)
-                                .where(CRMCotizacion.empresa_id == tenant)
+                                .where(CRMCotizacion.empresa_id == tenant, CRMCotizacion.activo == True,
+                                       CRMCotizacion.cliente_id.in_(clients),
+                                       or_(CRMCotizacion.oportunidad_id == None,
+                                           CRMCotizacion.oportunidad_id.in_(opportunities)))
                                 .order_by(CRMCotizacion.created_at.desc()).limit(100)),
     }
 
@@ -186,6 +210,7 @@ def new_client(payload: Client, request: Request, ctx=Depends(executive), db: Se
 
 @router.post("/commercial/opportunities", status_code=201)
 def new_opportunity(payload: Opportunity, request: Request, ctx=Depends(executive), db: Session = Depends(get_db)):
+    require_client(db, ctx, payload.cliente_id)
     data = sales.CRMOpportunityCreateRequest(**payload.model_dump(), responsable_user_id=ctx.user.id)
     result = crm.crm_create_opportunity(data, request, ctx, db)
     return {"id": result.id}
@@ -193,8 +218,15 @@ def new_opportunity(payload: Opportunity, request: Request, ctx=Depends(executiv
 
 @router.patch("/commercial/opportunities/{opportunity_id}")
 def change_stage(opportunity_id: str, payload: Stage, request: Request, ctx=Depends(executive), db: Session = Depends(get_db)):
-    row = db.scalar(select(CRMOportunidad).where(CRMOportunidad.id == opportunity_id,
-                    CRMOportunidad.empresa_id == ctx.empresa.id, CRMOportunidad.activa == True))
+    client_id = db.scalar(select(CRMOportunidad.cliente_id).where(
+        CRMOportunidad.id == opportunity_id, CRMOportunidad.empresa_id == ctx.empresa.id,
+        CRMOportunidad.responsable_user_id == ctx.user.id))
+    if not client_id:
+        raise HTTPException(404, "Oportunidad no disponible.")
+    require_client(db, ctx, client_id)
+    row = locked(db, CRMOportunidad, CRMOportunidad.id == opportunity_id,
+                 CRMOportunidad.empresa_id == ctx.empresa.id, CRMOportunidad.activa == True,
+                 CRMOportunidad.cliente_id == client_id, CRMOportunidad.responsable_user_id == ctx.user.id)
     if not row:
         raise HTTPException(404, "Oportunidad no disponible.")
     if row.etapa in {"ganada", "perdida"}:
@@ -206,6 +238,7 @@ def change_stage(opportunity_id: str, payload: Stage, request: Request, ctx=Depe
 
 @router.post("/commercial/quotes", status_code=201)
 def new_quote(payload: Quote, request: Request, ctx=Depends(executive), db: Session = Depends(get_db)):
+    require_client(db, ctx, payload.cliente_id)
     result = crm.crm_create_quote(sales.CRMCotizacionCreate(**payload.model_dump()), request, ctx, db)
     return {"folio": result.folio, "estatus": result.estatus}
 
@@ -229,12 +262,13 @@ def project_list(ctx=Depends(project_manager), db: Session = Depends(get_db)):
     state = get_pm_context(db, ctx)
     tenant = state.empresa_id
     project_rows = records(db, select(PMProyecto.id, PMProyecto.nombre, PMProyecto.estatus, PMProyecto.fecha_fin_planificada)
-                            .where(PMProyecto.empresa_id == tenant, PMProyecto.activo == True).order_by(PMProyecto.nombre))
+                            .where(PMProyecto.empresa_id == tenant, PMProyecto.responsable_user_id == ctx.user.id,
+                                     PMProyecto.activo == True).order_by(PMProyecto.nombre))
     tasks = records(db, select(PMTarea.id, PMTarea.proyecto_id, PMTarea.titulo, PMTarea.estatus,
                               PMTarea.porcentaje_avance, PMTarea.fecha_vencimiento)
                     .join(PMProyecto, PMProyecto.id == PMTarea.proyecto_id)
                     .where(PMTarea.empresa_id == tenant, PMProyecto.empresa_id == tenant,
-                           PMProyecto.activo == True, PMTarea.activo == True)
+                           PMProyecto.responsable_user_id == ctx.user.id, PMProyecto.activo == True, PMTarea.activo == True)
                     .order_by(PMTarea.orden, PMTarea.id)) if state.config.pm_tareas_enabled else []
     return {"proyectos": project_rows, "tareas": tasks, "tareas_habilitadas": state.config.pm_tareas_enabled}
 
@@ -268,3 +302,76 @@ def update_progress(task_id: str, payload: Progress, request: Request, ctx=Depen
     data = projects.PMTareaUpdate(porcentaje_avance=percentage, estatus=stage)
     item = pm.update_task_endpoint(task_id, data, request, state, db)
     return {"id": item.id, "avance": item.porcentaje_avance}
+
+
+class Assignment(StrictRequest):
+    user_id: str | None = Field(..., min_length=1, max_length=36)
+    previous_id: str | None = Field(..., min_length=1, max_length=36)
+    transfer_open: bool = False
+
+
+def assignment_record(kind, key, ctx, db, *, writing=False):
+    if kind == "projects":
+        require_permission(ctx, "pm.manage")
+        get_pm_context(db, ctx)
+        model, field, role = PMProyecto, "responsable_user_id", "gerente_proyectos"
+    else:
+        require_permission(ctx, "crm.manage")
+        model, field, role = CRMCliente, "ejecutivo_user_id", "ejecutivo_comercial"
+    filters = (model.empresa_id == ctx.empresa.id, model.id == key)
+    item = locked(db, model, *filters) if writing else db.scalar(select(model).where(*filters))
+    if item is None:
+        raise HTTPException(404, "Registro no disponible.")
+    if writing and kind == "projects" and not item.activo:
+        raise HTTPException(409, "Reactiva el proyecto antes de cambiar su responsable.")
+    return item, field, role
+
+
+def candidates(ctx, role):
+    return (select(Usuario.id, Usuario.full_name)
+            .join(EmpresaUsuario, EmpresaUsuario.usuario_id == Usuario.id)
+            .where(EmpresaUsuario.empresa_id == ctx.empresa.id, EmpresaUsuario.is_active == True,
+                   EmpresaUsuario.role == role, Usuario.is_active == True))
+
+
+@router.get("/assignments/{kind}/{key}")
+def get_assignment(kind: Literal["clients", "projects"], key: str,
+                   ctx: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
+    item, field, role = assignment_record(kind, key, ctx, db)
+    return {"user_id": getattr(item, field),
+            "options": records(db, candidates(ctx, role).order_by(Usuario.full_name, Usuario.id))}
+
+
+@router.put("/assignments/{kind}/{key}")
+def set_assignment(kind: Literal["clients", "projects"], key: str, payload: Assignment, request: Request,
+                   ctx: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
+    def change():
+        item, field, role = assignment_record(kind, key, ctx, db, writing=True)
+        previous = getattr(item, field)
+        if previous != payload.previous_id:
+            raise HTTPException(409, "La asignación cambió. Actualiza antes de guardar.")
+        if payload.transfer_open and (kind != "clients" or not payload.user_id):
+            raise HTTPException(422, "Selecciona un ejecutivo para transferir oportunidades.")
+        if payload.user_id:
+            user = db.execute(candidates(ctx, role).where(Usuario.id == payload.user_id)).one_or_none()
+            if user is None:
+                raise HTTPException(403, "El usuario no está disponible para esta asignación.")
+            if kind == "projects":
+                item.responsable_nombre_snapshot = user.full_name[:160]
+        elif kind == "projects":
+            item.responsable_nombre_snapshot = None
+        setattr(item, field, payload.user_id)
+        transferred = 0
+        if payload.transfer_open:
+            transferred = db.execute(update(CRMOportunidad).where(
+                CRMOportunidad.empresa_id == ctx.empresa.id, CRMOportunidad.cliente_id == key,
+                CRMOportunidad.activa == True, CRMOportunidad.etapa.not_in(("ganada", "perdida")),
+            ).values(responsable_user_id=payload.user_id)).rowcount
+        db.add(AuditLog(empresa_id=ctx.empresa.id, usuario_id=ctx.user.id,
+                        action=f"staff.assign.{kind}", entity_name=item.__tablename__, entity_id=key,
+                        ip_address=request.client.host if request.client else None,
+                        metadata_json={"previous_user_id": previous, "user_id": payload.user_id,
+                                       "opportunities": transferred}))
+        return {"user_id": payload.user_id, "transferred": transferred}
+    runner = pm.run_pm_write if kind == "projects" else crm.run_crm_write
+    return runner(db, "staff_assignment", change)

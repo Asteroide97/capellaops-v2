@@ -9,10 +9,10 @@ const quantity = value => Number(value).toLocaleString("es-MX", { maximumFractio
 const prices = value => Number(value).toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 4 });
 const labels = { stock: "Existencias", sale: "Venta de catálogo", receive: "Recepción de compras" };
 
-function Ticket({ ticket, onClose }) {
+function Ticket({ ticket, onClose, copy = false }) {
   return (
     <article className="ops-panel ops-ticket" aria-label="Ticket de venta">
-      <p className="eyebrow">Venta registrada</p>
+      <p className="eyebrow">{copy ? "Copia de ticket" : "Venta registrada"}</p>
       <h2>{ticket.empresa}</h2>
       <p>{ticket.almacen} · {ticket.folio} · {new Date(ticket.fecha).toLocaleString("es-MX")}</p>
       {ticket.productos.map((row, i) => (
@@ -24,11 +24,57 @@ function Ticket({ ticket, onClose }) {
       <h3>Total {prices(ticket.total)}</h3>
       <p>{ticket.metodo_pago} · Recibido {prices(ticket.monto_recibido)} · Cambio {prices(ticket.cambio ?? 0)}</p>
       <div className="ops-actions">
-        <button type="button" onClick={() => window.print()}>Imprimir ticket</button>
-        <button className="ops-secondary" type="button" onClick={onClose}>Nueva venta</button>
+        <button type="button" onClick={() => window.print()}>{copy ? "Reimprimir ticket" : "Imprimir ticket"}</button>
+        <button className="ops-secondary" type="button" onClick={onClose}>{copy ? "Volver a mis ventas" : "Nueva venta"}</button>
       </div>
     </article>
   );
+}
+
+function OwnSales({ token, empresaId, warehouse, onTicket }) {
+  const [offset, setOffset] = useState(0);
+  const [data, setData] = useState(null);
+  const [error, fail] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [revision, refresh] = useState(0);
+  const current = useRef(false);
+  const query = "?almacen_id=" + encodeURIComponent(warehouse);
+  useEffect(() => {
+    let active = true;
+    current.current = true;
+    setData(null); fail("");
+    apiRequest("/operations/my-sales" + query + "&offset=" + offset, { token, empresaId })
+      .then(value => { if (active) setData(value); })
+      .catch(err => { if (active) fail(err.message); });
+    return () => { active = false; current.current = false; };
+  }, [token, empresaId, query, offset, revision]);
+
+  async function openTicket(id) {
+    if (loading) return;
+    setLoading(true); fail("");
+    try {
+      const result = await apiRequest("/operations/my-sales/" + encodeURIComponent(id) + "/ticket" + query, { token, empresaId });
+      if (current.current) onTicket(result);
+    } catch (err) {
+      if (current.current) { fail(err.message); setData(null); }
+    } finally { if (current.current) setLoading(false); }
+  }
+  return <section className="ops-panel" aria-label="Mis ventas">
+    <h3>Mis ventas</h3>
+    <p>Ventas pagadas por ti en el almacén seleccionado. Reimprimir no registra otro cobro.</p>
+    {error && <p role="alert">{error}</p>}
+    {!error && !data && <p role="status">Consultando ventas…</p>}
+    {data?.items.length === 0 && <p>No hay ventas en esta página.</p>}
+    {data?.items.map(row => <div className="ops-between" key={row.id}>
+      <div><strong>{row.folio}</strong><p>{row.paid_at && new Date(row.paid_at).toLocaleString("es-MX")} · {prices(row.total)}</p></div>
+      <button type="button" className="ops-secondary" disabled={loading} onClick={() => openTicket(row.id)}>Ver ticket</button>
+    </div>)}
+    <div className="ops-actions">
+      {offset > 0 && <button type="button" disabled={loading} onClick={() => setOffset(offset - 25)}>Anterior</button>}
+      {data?.more && <button type="button" disabled={loading} onClick={() => setOffset(offset + 25)}>Siguiente</button>}
+      {error && <button type="button" onClick={() => refresh(v => v+1)}>Reintentar</button>}
+    </div>
+  </section>;
 }
 
 export default function OperationsPage({ mode }) {
@@ -54,6 +100,8 @@ function Workspace({ mode, token, empresaId, permissions }) {
   const [method, setMethod] = useState("efectivo");
   const [received, setReceived] = useState("");
   const [ticket, setTicket] = useState(null);
+  const [history, showHistory] = useState(false);
+  const canReview = selling && permissions.includes("pos.own_tickets");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,7 +196,7 @@ function Workspace({ mode, token, empresaId, permissions }) {
     }
   }
 
-  if (ticket) return <section className="staff-ops"><Ticket ticket={ticket} onClose={() => setTicket(null)} /></section>;
+  if (ticket) return <section className="staff-ops"><Ticket ticket={ticket} copy={history} onClose={() => setTicket(null)} /></section>;
   return (
     <section className="staff-ops">
       <header className="ops-between">
@@ -179,13 +227,16 @@ function Workspace({ mode, token, empresaId, permissions }) {
                   {locations.map(row => <option key={row.id} value={row.id}>{row.codigo} · {row.nombre}</option>)}
                 </select>
               </label>
-              <label>Buscar
+              {!history && <><label>Buscar
                 <input type="search" placeholder={receiving ? "Folio, nombre o SKU" : "Nombre, SKU o código"} value={search}
                   onChange={e => setSearch(e.target.value)} />
               </label>
               <button type="submit">Buscar</button>
-              <button type="button" className="ops-secondary" onClick={() => { setSearch(""); setQuery(""); refresh(); }}>Actualizar</button>
+              <button type="button" className="ops-secondary" onClick={() => { setSearch(""); setQuery(""); refresh(); }}>Actualizar</button></>}
             </form>
+            {canReview && <button type="button" className="ops-secondary" disabled={!!cart.length}
+              aria-expanded={history} onClick={() => showHistory(!history)}>{history ? "Volver a venta" : "Mis ventas"}</button>}
+            {history ? <OwnSales key={warehouse} token={token} empresaId={empresaId} warehouse={warehouse} onTicket={setTicket} /> : <>
             {selling && page && !shift && <p className="ops-note">Se necesita un turno abierto. Pide al administrador que abra caja y pulsa Actualizar.</p>}
             {!page && !error && <p role="status">Consultando…</p>}
             {page?.items.length === 0 && <p>{receiving ? "No hay recepciones pendientes para esta búsqueda." : "Sin resultados en este almacén."}</p>}
@@ -223,8 +274,9 @@ function Workspace({ mode, token, empresaId, permissions }) {
               <span>Página {1 + offset / 25}</span>
               <button type="button" disabled={!page?.more} onClick={() => { select(null); setOffset(offset + 25); }}>Siguiente</button>
             </div>}
+            </>}
           </div>
-          {selling && <form className="ops-panel ops-basket" onSubmit={e => { e.preventDefault(); send("sales", preview?.payload); }}>
+          {selling && !history && <form className="ops-panel ops-basket" onSubmit={e => { e.preventDefault(); send("sales", preview?.payload); }}>
             <div className="ops-between"><h3>Venta actual</h3>
               {cart.length > 0 && <button type="button" className="ops-secondary" onClick={clearCart}>Vaciar</button>}
             </div>

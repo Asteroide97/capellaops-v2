@@ -173,6 +173,7 @@ def crm_create_client(
         "create_client",
         lambda: create_client(
             db,
+            assign_creator=getattr(getattr(context, "membership", None), "role", None) == "ejecutivo_comercial",
             empresa=context.empresa,
             user=context.user,
             nombre_comercial=payload.nombre_comercial,

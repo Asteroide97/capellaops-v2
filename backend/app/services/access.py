@@ -100,6 +100,8 @@ def permissions_for(user: Usuario, empresa: Empresa, member: EmpresaUsuario,
         allowed.add("reports.sales")
     if role in {"user", "cajero"} and pos:
         allowed.add("pos.sell")
+        if role == "cajero":
+            allowed.add("pos.own_tickets")
     return allowed
 
 
