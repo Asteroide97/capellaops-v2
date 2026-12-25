@@ -465,6 +465,8 @@ export default function RegisterPage() {
         pending_id: verification.pending_id,
         code: verification.code,
       });
+      const plan = commercial.plans.find(item => item.code === form.plan_code)?.code ?? null;
+      window.dispatchEvent(new CustomEvent("capella:trial", { detail: { plan } }));
       navigate("/");
     } catch (submitError) {
       const nextMessage = submitError instanceof Error ? submitError.message : "";

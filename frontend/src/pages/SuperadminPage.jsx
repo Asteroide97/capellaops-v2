@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import Conversions from "./superadmin/Conversions.jsx";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -1008,6 +1009,7 @@ export default function SuperadminPage() {
 
       {activeTab === "auditoria" ? (
         <div className="inventory-grid superadmin-grid">
+          <Conversions token={token} />
           <div className="feature-card inventory-form-card">
             <div className="feature-header">
               <p className="eyebrow">Auditoría</p>
