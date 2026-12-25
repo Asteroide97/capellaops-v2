@@ -1,0 +1,40 @@
+.inventory-shell:has(.commercial), .commercial, .commercial > * { min-width:0 }
+.commercial { display:grid; gap:18px; color:var(--text-primary); font-variant-numeric:tabular-nums }
+.commercial :is(header,.cm-filter,.cm-tools) { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px }
+.commercial :is(h2,h3,p) { margin:0 }
+.commercial small { color:var(--text-secondary); font-size:12px; line-height:1.5 }
+.commercial button { cursor:pointer }
+.commercial button:disabled { opacity:.65; cursor:wait }
+.commercial .cm-tools { justify-content:flex-start; align-items:end }
+.commercial label { display:grid; gap:5px; font-size:12px; font-weight:600; max-width:100%; min-width:0 }
+.commercial :is(input,select) { min-width:0; width:100%; height:40px; padding:6px 10px; font-size:14px; border:1px solid var(--border); border-radius:9px; background:white; color:var(--text-primary) }
+.cm-period { display:flex; flex-wrap:wrap; gap:2px; padding:3px; background:#edf1f4; border-radius:10px }
+.cm-period button { border:0; border-radius:8px; padding:7px 10px; min-height:34px; font-size:13px; color:#485566; background:transparent }
+.cm-period button[aria-pressed=true] { color:white; background:var(--brand) }
+.cm-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:12px }
+.cm-cards button,.cm-panel { display:grid; gap:12px; text-align:left; border:1px solid var(--border); border-radius:15px; background:white; padding:18px; box-shadow:var(--shadow-sm) }
+.cm-cards button { align-content:space-between; color:var(--text-primary) }
+.cm-cards button[aria-pressed=true] { border-color:var(--tone); box-shadow:inset 0 0 0 1px var(--tone) }
+.cm-cards span { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:600 }
+.cm-cards svg { color:var(--tone); flex-shrink:0 }
+.cm-cards strong { font-size:30px; line-height:1.1 }
+.cm-panel { grid-template-columns:minmax(0,1fr); gap:16px }
+.cm-panel h3 { font-size:17px }
+.cm-scroll { overflow:auto; max-height:400px }
+.cm-chart { display:flex; height:160px; margin:26px 8px 32px; background:repeating-linear-gradient(to top,#edf1f4 0 1px,transparent 1px 40px); border-bottom:1px solid #ced6de }
+.cm-day { position:relative; display:flex; flex:1; align-items:end; justify-content:center; font-size:11px }
+.cm-day span { position:relative; width:65%; max-width:54px; border-radius:5px 5px 0 0 }
+.cm-day b,.cm-day small { position:absolute; bottom:calc(100% + 4px); left:50%; transform:translateX(-50%); font-size:11px }
+.cm-day small { bottom:-24px }
+.cm-panel table { width:100%; border-collapse:collapse; font-size:13px }
+.cm-panel :is(th,td) { padding:12px; text-align:right; border-bottom:1px solid var(--border); white-space:nowrap }
+.cm-panel th:first-child { text-align:left }
+.cm-panel thead { position:sticky; top:0; background:var(--page-bg) }
+@media(max-width:560px){
+  .cm-cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .cm-cards button,.cm-panel { padding:12px }
+  .cm-cards span { flex-wrap:wrap }
+  .commercial .cm-tools label { flex:1 1 125px }
+  .cm-period { width:100% }
+  .cm-period button { flex:1; padding-inline:3px }
+}

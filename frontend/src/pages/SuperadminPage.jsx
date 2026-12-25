@@ -1,3 +1,4 @@
+import CommercialDashboard from "./superadmin/CommercialDashboard.jsx";
 import { useEffect, useMemo, useState } from "react";
 import Conversions from "./superadmin/Conversions.jsx";
 import { useNavigate } from "react-router-dom";
@@ -19,6 +20,7 @@ import { createCompanyAccessForm, serializeTrialInput } from "./superadmin/trial
 
 const superadminTabs = [
   { id: "resumen", label: "Resumen" },
+  { id: "comercial", label: "Comercial" },
   { id: "empresas", label: "Empresas" },
   { id: "usuarios", label: "Usuarios" },
   { id: "trials", label: "Trials" },
@@ -399,6 +401,7 @@ export default function SuperadminPage() {
 
   return (
     <section className="inventory-shell">
+      {activeTab !== "comercial" && <>
       <div className="hero-card inventory-hero">
         <div>
           <p className="eyebrow">Portal Superadmin</p>
@@ -433,6 +436,7 @@ export default function SuperadminPage() {
         </label>
       </div>
 
+      </>}
       <div className="inventory-tabs">
         {superadminTabs.map((tab) => (
           <button
@@ -448,6 +452,8 @@ export default function SuperadminPage() {
 
       {error ? <p className="form-error">{error}</p> : null}
       {success ? <p className="form-success">{success}</p> : null}
+
+      {activeTab === "comercial" && <CommercialDashboard token={token} />}
 
       {activeTab === "resumen" ? (
         <div className="dashboard-stack">
