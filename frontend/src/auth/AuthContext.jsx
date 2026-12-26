@@ -2,13 +2,10 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { apiRequest, getInventoryOnboardingStatus } from "../api/client";
 import { watchAccess } from "./accessWatch";
+import { createTabSession } from "./tabSession";
 
 const AuthContext = createContext(null);
 const ACCESS_WARNING = "No se pudo actualizar tu acceso. Revisa tu conexión o consulta al propietario.";
-const TOKEN_KEY = "capella_ops_token";
-const EMPRESA_KEY = "capella_ops_empresa_id";
-const ORIGINAL_SUPERADMIN_TOKEN_KEY = "capella_ops_original_superadmin_token";
-const ORIGINAL_SUPERADMIN_EMPRESA_KEY = "capella_ops_original_superadmin_empresa_id";
 
 const DEFAULT_ONBOARDING = {
   requiresFirstWarehouse: false,
@@ -27,8 +24,9 @@ function buildOnboardingState(payload = DEFAULT_ONBOARDING) {
 
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => window.localStorage.getItem(TOKEN_KEY));
-  const [empresaId, setEmpresaId] = useState(() => window.localStorage.getItem(EMPRESA_KEY));
+  const [session] = useState(() => createTabSession(window));
+  const [token, setToken] = useState(session.current?.token ?? null);
+  const [empresaId, setEmpresaId] = useState(session.current?.empresaId ?? null);
   const [user, setUser] = useState(null);
   const [empresa, setEmpresa] = useState(null);
   const [membership, setMembership] = useState(null);
@@ -47,9 +45,8 @@ export function AuthProvider({ children }) {
   const [notice, setNotice] = useState("");
   const [ready, setReady] = useState(false);
 
-  function persistSession(nextToken, nextEmpresaId) {
-    window.localStorage.setItem(TOKEN_KEY, nextToken);
-    window.localStorage.setItem(EMPRESA_KEY, nextEmpresaId);
+  function persistSession(nextToken, nextEmpresaId, options) {
+    session.save(nextToken, nextEmpresaId, options);
     generation.current += 1;
     setPermissions([]);
     setModules([]);
@@ -59,20 +56,8 @@ export function AuthProvider({ children }) {
     setEmpresaId(nextEmpresaId);
   }
 
-  function persistOriginalSuperadminSession(currentToken, currentEmpresaId) {
-    window.localStorage.setItem(ORIGINAL_SUPERADMIN_TOKEN_KEY, currentToken);
-    window.localStorage.setItem(ORIGINAL_SUPERADMIN_EMPRESA_KEY, currentEmpresaId);
-  }
-
-  function clearOriginalSuperadminSession() {
-    window.localStorage.removeItem(ORIGINAL_SUPERADMIN_TOKEN_KEY);
-    window.localStorage.removeItem(ORIGINAL_SUPERADMIN_EMPRESA_KEY);
-  }
-
   function clearSession() {
-    window.localStorage.removeItem(TOKEN_KEY);
-    window.localStorage.removeItem(EMPRESA_KEY);
-    clearOriginalSuperadminSession();
+    session.clear();
     setToken(null);
     setEmpresaId(null);
     setUser(null);
@@ -91,6 +76,7 @@ export function AuthProvider({ children }) {
   }
 
   async function hydrateSession(activeToken, activeEmpresaId, background = false) {
+    if (session.current?.token !== activeToken || session.current?.empresaId !== activeEmpresaId) return;
     const current = ++generation.current;
     let me;
     try {
@@ -154,7 +140,7 @@ export function AuthProvider({ children }) {
     });
 
     setNotice("");
-    persistSession(response.access_token, response.empresa.id);
+    persistSession(response.access_token, response.empresa.id, { principal: response.user.id });
     await hydrateSession(response.access_token, response.empresa.id);
   }
 
@@ -195,7 +181,7 @@ export function AuthProvider({ children }) {
     });
 
     setNotice(employee ? "Invitación aceptada. Tu cuenta está activa." : "");
-    persistSession(response.access_token, response.empresa.id);
+    persistSession(response.access_token, response.empresa.id, { principal: response.user.id });
     await hydrateSession(response.access_token, response.empresa.id);
   }
 
@@ -221,25 +207,19 @@ export function AuthProvider({ children }) {
       throw new Error("No hay una sesión base para iniciar la impersonación.");
     }
 
-    if (!impersonation) {
-      persistOriginalSuperadminSession(token, empresaId);
-    }
-
-    persistSession(nextSession.access_token, nextSession.empresa_id);
+    persistSession(nextSession.access_token, nextSession.empresa_id, { impersonate: true });
     await hydrateSession(nextSession.access_token, nextSession.empresa_id);
     setNotice("Impersonación iniciada.");
   }
 
   async function exitImpersonation() {
-    const originalToken = window.localStorage.getItem(ORIGINAL_SUPERADMIN_TOKEN_KEY);
-    const originalEmpresaId = window.localStorage.getItem(ORIGINAL_SUPERADMIN_EMPRESA_KEY);
+    const { token: originalToken, empresaId: originalEmpresaId } = session.current?.original ?? {};
 
     if (!originalToken || !originalEmpresaId) {
       throw new Error("No hay una impersonación activa.");
     }
 
-    clearOriginalSuperadminSession();
-    persistSession(originalToken, originalEmpresaId);
+    persistSession(originalToken, originalEmpresaId, { restore: true });
     await hydrateSession(originalToken, originalEmpresaId);
     setNotice("Impersonación finalizada.");
   }
@@ -249,8 +229,14 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
-    clearSession();
+    try {
+      session.signOut();
+    } finally {
+      clearSession();
+    }
   }
+
+  useEffect(() => session.watch(clearSession), [session]);
 
   useEffect(() => {
     let cancelled = false;

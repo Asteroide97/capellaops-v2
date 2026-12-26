@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { physicalPercent, progressSource } from "./physicalProgress";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -460,7 +461,7 @@ export default function PMExecutiveReportPage() {
             title="Sin proyectos"
           />
         ) : (
-          <DataTable columns={["Proyecto", "Salud", "Avance", "Fin planificada", "Desviación", "Finanzas", "Cobro", "Alertas", "Acciones"]}>
+          <DataTable columns={["Proyecto", "Salud", "Avance físico", "Fin planificada", "Desviación", "Finanzas", "Cobro", "Alertas", "Acciones"]}>
             <tbody>
               {(report?.projects ?? []).map((item) => (
                 <tr key={item.project_id}>
@@ -491,7 +492,7 @@ export default function PMExecutiveReportPage() {
                       )}
                     </div>
                   </td>
-                  <td>{formatPercent(item.porcentaje_avance ?? 0)}</td>
+                  <td>{physicalPercent(item.porcentaje_avance)}<div className="inventory-cell-sub">{progressSource(item)}</div></td>
                   <td>{formatPmCalendarDate(item.fecha_fin_planificada)}</td>
                   <td>
                     <div className="pm-executive-numeric-cell">

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { physicalPercent, progressSource } from "./physicalProgress";
 import { Calendar, Flag, Folder, Gauge, Plus, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
@@ -31,7 +32,6 @@ import {
 } from "../inventory/shared";
 import {
   canManagePmRole,
-  formatPercent,
   getPriorityLabel,
   getPriorityTone,
   getProjectStatusLabel,
@@ -84,6 +84,7 @@ function projectToForm(project) {
     fecha_fin_planificada: toPmDateInputValue(project.fecha_fin_planificada),
     fecha_fin_real: toPmDateInputValue(project.fecha_fin_real),
     porcentaje_avance: project.porcentaje_avance ?? "0",
+    automatic: Boolean(project.tareas_computables),
     responsable_nombre_snapshot: project.responsable_nombre_snapshot ?? "",
     cliente_nombre_snapshot: project.cliente_nombre_snapshot ?? "",
     presupuesto_estimado: project.presupuesto_estimado ?? "0",
@@ -112,7 +113,7 @@ function toProjectPayload(form, { creating = false } = {}) {
   return {
     ...payload,
     fecha_fin_real: form.fecha_fin_real || null,
-    porcentaje_avance: Number(form.porcentaje_avance || 0),
+    ...(form.automatic ? {} : { porcentaje_avance: Number(form.porcentaje_avance || 0) }),
     responsable_nombre_snapshot: form.responsable_nombre_snapshot.trim() || null,
   };
 }
@@ -358,7 +359,7 @@ export default function PMProjectsPage() {
           />
         ) : (
           <>
-            <DataTable columns={["Proyecto", "Estatus", "Prioridad", "Responsable", "Avance", "Fin planificada", "Acciones"]}>
+            <DataTable columns={["Proyecto", "Estatus", "Prioridad", "Responsable", "Avance físico", "Fin planificada", "Acciones"]}>
               <tbody>
                 {projects.map((project) => (
                   <tr key={project.id}>
@@ -374,9 +375,9 @@ export default function PMProjectsPage() {
                     </td>
                     <td>{safeDisplayText(project.responsable_nombre_snapshot, "Sin responsable")}</td>
                     <td>
-                      <div className="inventory-cell-main">{formatPercent(project.porcentaje_avance)}</div>
+                      <div className="inventory-cell-main">{physicalPercent(project.porcentaje_avance)}</div>
                       <div className="inventory-cell-sub">
-                        {project.task_stats?.completadas ?? 0}/{project.task_stats?.total ?? 0} tareas
+                        {progressSource(project) || `${project.task_stats?.completadas ?? 0}/${project.task_stats?.total ?? 0} tareas terminadas`}
                       </div>
                     </td>
                     <td>{safeDisplayText(formatPmCalendarDate(project.fecha_fin_planificada), "-")}</td>
@@ -543,12 +544,13 @@ export default function PMProjectsPage() {
               </Field>
             ) : null}
             {editingProject ? (
-              <Field hint="Ajuste avanzado; el avance operativo se calcula desde tareas cuando aplica." label="Avance manual (%)">
+              <Field hint={progressSource(editingProject)} label={projectForm.automatic ? "Avance físico (%)" : "Avance manual (%)"}>
                 <input
                   max="100"
                   min="0"
                   onChange={(event) => setProjectForm((current) => ({ ...current, porcentaje_avance: event.target.value }))}
-                  step="1"
+                  disabled={projectForm.automatic}
+                  step="0.01"
                   type="number"
                   value={projectForm.porcentaje_avance}
                 />

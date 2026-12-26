@@ -136,7 +136,13 @@ class PMProjectCrmLinkRequest(BaseModel):
     contacto_id: str | None = Field(default=None, max_length=36)
 
 
-class PMProyectoOut(BaseModel):
+class PMProgressSource(BaseModel):
+    metodo_avance: str = "manual"
+    tareas_computables: int = 0
+    tareas_completadas: int = 0
+
+
+class PMProyectoOut(PMProgressSource):
     id: str
     empresa_id: str
     nombre: str
@@ -204,7 +210,7 @@ class PMSimpleProjectProgressHistoryResponse(BaseModel):
     items: list[PMSimpleProjectProgressOut] = Field(default_factory=list)
 
 
-class PMSimpleWorkProgressRowOut(BaseModel):
+class PMSimpleWorkProgressRowOut(PMProgressSource):
     proyecto_id: str
     codigo: str | None = None
     nombre: str
@@ -1202,7 +1208,7 @@ class PMExecutiveReportKpisOut(BaseModel):
     margen_estimado_global: Decimal = Decimal("0")
 
 
-class PMExecutiveProjectRowOut(BaseModel):
+class PMExecutiveProjectRowOut(PMProgressSource):
     project_id: str
     nombre: str
     codigo: str | None = None

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { physicalPercent, progressSource } from "./physicalProgress";
 import {
   AlertTriangle,
   CalendarRange,
@@ -128,13 +129,7 @@ function getTrafficLightMeta(value) {
   return trafficLightOptions[value] ?? { label: safeDisplayText(value, "Sin fecha"), tone: "neutral" };
 }
 
-function formatPercentValue(value) {
-  const numericValue = Number(value ?? 0);
-  if (Number.isNaN(numericValue)) {
-    return "0%";
-  }
-  return `${numericValue.toFixed(Number.isInteger(numericValue) ? 0 : 1)}%`;
-}
+const formatPercentValue = physicalPercent;
 
 function formatOptionalMoney(value) {
   return value === null || value === undefined || value === "" ? "—" : formatMoney(value);
@@ -147,10 +142,10 @@ function toDateInputValue(value) {
   return String(value).slice(0, 10);
 }
 
-function buildProgressPayload(form) {
+function buildProgressPayload(form, project) {
   return {
     comentario: form.comentario.trim(),
-    avance_porcentaje: Number(form.avance_porcentaje || 0),
+    ...(project?.tareas_computables ? {} : { avance_porcentaje: Number(form.avance_porcentaje || 0) }),
     estado_operativo: form.estado_operativo || null,
     proximo_paso: form.proximo_paso.trim() || null,
     bloqueo_actual: form.bloqueo_actual.trim() || null,
@@ -586,7 +581,7 @@ export default function PMSimpleSchedulePage() {
         projectId: progressProject.proyecto_id,
         token,
         empresaId,
-        payload: buildProgressPayload(progressForm),
+        payload: buildProgressPayload(progressForm, progressProject),
       });
 
       setSuccess("Avance actualizado.");
@@ -1088,7 +1083,7 @@ export default function PMSimpleSchedulePage() {
               <strong>{getOperationalStatusLabel(progressProject.estado_operativo)}</strong>
             </div>
             <div>
-              <p className="table-note">Avance actual</p>
+              <p className="table-note">Avance físico</p>
               <strong>{formatPercentValue(progressProject.avance_porcentaje)}</strong>
             </div>
           </div>
@@ -1118,13 +1113,14 @@ export default function PMSimpleSchedulePage() {
                 value={progressForm.comentario}
               />
             </Field>
-            <Field hint="Valor entre 0 y 100." label="Avance %">
+            <Field hint={progressSource(progressProject) || "Valor entre 0 y 100."} label="Avance físico (%)">
               <input
                 max="100"
                 min="0"
                 onChange={(event) => setProgressForm((current) => ({ ...current, avance_porcentaje: event.target.value }))}
                 required
-                step="1"
+                disabled={Boolean(progressProject?.tareas_computables)}
+                step="0.01"
                 type="number"
                 value={progressForm.avance_porcentaje}
               />

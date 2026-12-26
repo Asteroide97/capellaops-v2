@@ -3279,9 +3279,6 @@ def apply_budget_plan(
             db.flush()
             dependencies_created += 1
 
-    if created_results:
-        recalculate_project_progress(db, project)
-
     db.add(
         AuditLog(
             empresa_id=pm_context.empresa_id,
@@ -3394,27 +3391,69 @@ def build_task_stats(db: Session, empresa_id: str, project_id: str) -> PMTaskSta
     )
 
 
-def recalculate_project_progress(db: Session, project: PMProyecto) -> Decimal:
-    total_tasks = db.scalar(
-        select(func.count(PMTarea.id)).where(
-            PMTarea.empresa_id == project.empresa_id,
-            PMTarea.proyecto_id == project.id,
-            PMTarea.activo == True,
-        )
-    ) or 0
-    completed_tasks = db.scalar(
-        select(func.count(PMTarea.id)).where(
-            PMTarea.empresa_id == project.empresa_id,
-            PMTarea.proyecto_id == project.id,
-            PMTarea.activo == True,
-            PMTarea.estatus == "completada",
-        )
-    ) or 0
-    if total_tasks > 0:
-        progress = quantize_percentage((Decimal(completed_tasks) / Decimal(total_tasks)) * Decimal("100"))
-        project.porcentaje_avance = progress
-        return progress
-    return decimal_or_zero(project.porcentaje_avance)
+@dataclass(frozen=True)
+class PhysicalProgress:
+    value: Decimal
+    method: str
+    count: int
+    completed: int
+
+    def metadata(self):
+        return {
+            "metodo_avance": self.method,
+            "tareas_computables": self.count,
+            "tareas_completadas": self.completed,
+        }
+
+
+def physical_progress(project: PMProyecto, tasks) -> PhysicalProgress:
+    """Keep the manual fallback separate from progress derived from persisted tasks."""
+    count = completed = 0
+    total = hours = weighted = ZERO
+    all_estimated = True
+    for task in tasks:
+        if (not task.activo or task.estatus == "cancelada" or
+                task.empresa_id != project.empresa_id or task.proyecto_id != project.id):
+            continue
+        done = task.estatus == "completada"
+        value = Decimal("100") if done else min(Decimal("100"), max(ZERO, decimal_or_zero(task.porcentaje_avance)))
+        weight = decimal_or_zero(task.estimacion_horas)
+        count += 1
+        completed += int(done)
+        total += value
+        all_estimated &= weight > ZERO
+        hours += weight
+        weighted += weight * value
+    if not count:
+        return PhysicalProgress(quantize_percentage(decimal_or_zero(project.porcentaje_avance)), "manual", 0, 0)
+    average = weighted / hours if all_estimated else total / count
+    return PhysicalProgress(quantize_percentage(average), "horas" if all_estimated else "promedio", count, completed)
+
+
+def project_progress_map(db: Session, empresa_id: str, projects) -> dict[str, PhysicalProgress]:
+    # Fetch only the authorized page of projects, in batches below SQL Server's parameter limit.
+    scoped = {p.id: p for p in projects if p.empresa_id == empresa_id}
+    ids = list(scoped)
+    result = {}
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        grouped = {key: [] for key in batch}
+        rows = db.execute(select(
+            PMTarea.empresa_id, PMTarea.proyecto_id, PMTarea.activo, PMTarea.estatus,
+            PMTarea.porcentaje_avance, PMTarea.estimacion_horas,
+        ).where(
+            PMTarea.empresa_id == empresa_id, PMTarea.proyecto_id.in_(batch),
+            PMTarea.activo == True, PMTarea.estatus != "cancelada",
+        ))
+        for row in rows:
+            grouped[row.proyecto_id].append(row)
+        for key, tasks in grouped.items():
+            result[key] = physical_progress(scoped[key], tasks)
+    return result
+
+
+def project_progress(db: Session, project: PMProyecto) -> PhysicalProgress:
+    return project_progress_map(db, project.empresa_id, [project])[project.id]
 
 
 def serialize_comment(comment: PMComentario) -> PMCommentOut:
@@ -3740,7 +3779,8 @@ def serialize_task_detail(db: Session, task: PMTarea) -> PMTareaOut:
     )
 
 
-def serialize_project(db: Session, project: PMProyecto) -> PMProyectoOut:
+def serialize_project(db: Session, project: PMProyecto, *, progress: PhysicalProgress | None = None) -> PMProyectoOut:
+    progress = progress or project_progress(db, project)
     members_count = db.scalar(
         select(func.count(PMProyectoMiembro.id)).where(
             PMProyectoMiembro.empresa_id == project.empresa_id,
@@ -3771,7 +3811,8 @@ def serialize_project(db: Session, project: PMProyecto) -> PMProyectoOut:
         fecha_inicio=project.fecha_inicio,
         fecha_fin_planificada=project.fecha_fin_planificada,
         fecha_fin_real=project.fecha_fin_real,
-        porcentaje_avance=decimal_or_zero(project.porcentaje_avance),
+        porcentaje_avance=progress.value,
+        **progress.metadata(),
         responsable_user_id=project.responsable_user_id,
         responsable_nombre_snapshot=project.responsable_nombre_snapshot,
         cliente_nombre_snapshot=project.cliente_nombre_snapshot,
@@ -3884,11 +3925,12 @@ def build_simple_project_estimation_stats_map(
 def serialize_simple_work_progress_row(
     project: PMProyecto,
     *,
+    progress: PhysicalProgress,
     estimation_stats: dict[str, Decimal | int] | None = None,
     today: date | None = None,
 ) -> PMSimpleWorkProgressRowOut:
     today = today or today_utc()
-    avance_porcentaje = quantize_percentage(decimal_or_zero(project.porcentaje_avance))
+    avance_porcentaje = progress.value
     fecha_compromiso = project.fecha_fin_planificada
     saldo_pendiente = None
     if estimation_stats and int(estimation_stats.get("estimations_count") or 0) > 0:
@@ -3904,6 +3946,7 @@ def serialize_simple_work_progress_row(
         responsable_nombre=project.responsable_nombre_snapshot,
         estado_operativo=estado_operativo,
         avance_porcentaje=avance_porcentaje,
+        **progress.metadata(),
         fecha_inicio=project.fecha_inicio,
         fecha_compromiso=fecha_compromiso,
         proximo_paso=project.proximo_paso,
@@ -3969,10 +4012,12 @@ def build_simple_work_progress_rows(
         empresa_id=pm_context.empresa_id,
         project_ids=[project.id for project in projects],
     )
+    progress_map = project_progress_map(db, pm_context.empresa_id, projects)
     today = today_utc()
     rows = [
         serialize_simple_work_progress_row(
             project,
+            progress=progress_map[project.id],
             estimation_stats=estimation_stats_map.get(project.id),
             today=today,
         )
@@ -4087,6 +4132,7 @@ def create_simple_project_progress(
     )
     project = get_project_for_company(db, pm_context.empresa_id, project_id)
     comment_text = normalize_required_text(comentario, "Comentario")
+    progress = project_progress(db, project)
 
     if avance_porcentaje is not None:
         if not (ZERO <= decimal_or_zero(avance_porcentaje) <= Decimal("100")):
@@ -4094,7 +4140,11 @@ def create_simple_project_progress(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="El avance debe estar entre 0 y 100.",
             )
-        project.porcentaje_avance = quantize_percentage(decimal_or_zero(avance_porcentaje))
+        if progress.method == "manual":
+            project.porcentaje_avance = quantize_percentage(decimal_or_zero(avance_porcentaje))
+            progress = physical_progress(project, [])
+        elif quantize_percentage(avance_porcentaje) != progress.value:
+            raise HTTPException(status_code=409, detail="El avance se calcula desde las tareas. Actualiza el trabajo.")
     if estado_operativo is not None:
         project.estado_operativo = normalize_operational_status(estado_operativo)
     if proximo_paso is not None:
@@ -4107,19 +4157,19 @@ def create_simple_project_progress(
     project.ultima_actualizacion_avance_at = utcnow()
     project.updated_by = pm_context.user.id
 
-    progress = PMTrabajoAvance(
+    entry = PMTrabajoAvance(
         empresa_id=pm_context.empresa_id,
         proyecto_id=project.id,
         usuario_id=pm_context.user.id,
         comentario=comment_text,
-        avance_porcentaje=quantize_percentage(decimal_or_zero(project.porcentaje_avance)),
+        avance_porcentaje=progress.value,
         estado_operativo=str(project.estado_operativo or "nuevo").lower(),
         proximo_paso=normalize_optional_text(project.proximo_paso),
         bloqueo_actual=normalize_optional_text(project.bloqueo_actual),
         fecha_compromiso=project.fecha_fin_planificada,
         evidencia_url=normalize_optional_text(evidencia_url),
     )
-    db.add(progress)
+    db.add(entry)
     db.add(
         AuditLog(
             empresa_id=pm_context.empresa_id,
@@ -4130,7 +4180,7 @@ def create_simple_project_progress(
             ip_address=ip_address,
             metadata_json={
                 "estado_operativo": project.estado_operativo,
-                "avance_porcentaje": float(decimal_or_zero(project.porcentaje_avance)),
+                "avance_porcentaje": float(progress.value),
                 "fecha_compromiso": project.fecha_fin_planificada.isoformat() if project.fecha_fin_planificada else None,
             },
         )
@@ -4140,6 +4190,7 @@ def create_simple_project_progress(
 
     row = serialize_simple_work_progress_row(
         project,
+        progress=progress,
         estimation_stats=build_simple_project_estimation_stats_map(
             db,
             empresa_id=pm_context.empresa_id,
@@ -4149,7 +4200,7 @@ def create_simple_project_progress(
     )
     summary = build_simple_pm_summary_from_rows(build_simple_work_progress_rows(db, pm_context))
     return PMSimpleProjectProgressMutationOut(
-        avance=serialize_simple_project_progress_entry(progress, user_name=pm_context.user.full_name),
+        avance=serialize_simple_project_progress_entry(entry, user_name=pm_context.user.full_name),
         proyecto=row,
         summary=summary,
     )
@@ -4230,8 +4281,9 @@ def list_projects(
     projects = db.scalars(
         data_query.order_by(PMProyecto.fecha_fin_planificada.asc(), PMProyecto.created_at.desc()).offset(offset).limit(limit)
     ).all()
+    progress_map = project_progress_map(db, pm_context.empresa_id, projects)
     return PMProyectoListResponse(
-        items=[serialize_project(db, project) for project in projects],
+        items=[serialize_project(db, project, progress=progress_map[project.id]) for project in projects],
         total=total,
         limit=limit,
         offset=offset,
@@ -4360,7 +4412,11 @@ def update_project(
     if fecha_fin_real is not None:
         project.fecha_fin_real = fecha_fin_real
     if porcentaje_avance is not None:
-        project.porcentaje_avance = quantize_percentage(decimal_or_zero(porcentaje_avance))
+        progress = project_progress(db, project)
+        if progress.method == "manual":
+            project.porcentaje_avance = quantize_percentage(decimal_or_zero(porcentaje_avance))
+        elif quantize_percentage(porcentaje_avance) != progress.value:
+            raise HTTPException(status_code=409, detail="El avance se calcula desde las tareas. Actualiza el proyecto.")
     if responsable_user_id is not None:
         responsable = get_company_member_by_user_id(db, pm_context.empresa_id, responsable_user_id)
         project.responsable_user_id = responsable.id if responsable else None
@@ -5640,7 +5696,7 @@ def generate_pm_alerts(
         project.estatus not in {"completado", "cancelado"}
         and project.fecha_fin_planificada
         and project.fecha_fin_planificada < today_utc()
-        and decimal_or_zero(project.porcentaje_avance) < Decimal("100")
+        and physical_progress(project, tasks).value < Decimal("100")
     ):
         register_alert(
             dedupe_key=f"project:{project_id}:proyecto_atrasado",
@@ -6369,7 +6425,6 @@ def create_task(
     )
     db.add(task)
     db.flush()
-    recalculate_project_progress(db, project)
     db.add(
         AuditLog(
             empresa_id=pm_context.empresa_id,
@@ -6463,7 +6518,7 @@ def update_task(
     if activo is not None:
         task.activo = activo
     task.updated_by = pm_context.user.id
-    recalculate_project_progress(db, project)
+    db.flush()
     db.add(
         AuditLog(
             empresa_id=pm_context.empresa_id,
@@ -6500,7 +6555,7 @@ def deactivate_task(
     ensure_project_is_operable(project)
     task.activo = False
     task.updated_by = pm_context.user.id
-    recalculate_project_progress(db, project)
+    db.flush()
     db.add(
         AuditLog(
             empresa_id=pm_context.empresa_id,
@@ -10858,7 +10913,7 @@ def normalize_executive_health(value: str | None) -> str | None:
     return normalized
 
 
-def calculate_expected_progress_gap(project: PMProyecto, *, today: date) -> Decimal:
+def calculate_expected_progress_gap(project: PMProyecto, *, today: date, physical: Decimal | None = None) -> Decimal:
     if not project.fecha_inicio or not project.fecha_fin_planificada:
         return ZERO
     if project.fecha_fin_planificada < project.fecha_inicio:
@@ -10868,7 +10923,8 @@ def calculate_expected_progress_gap(project: PMProyecto, *, today: date) -> Deci
     total_days = max(1, (project.fecha_fin_planificada - project.fecha_inicio).days + 1)
     elapsed_days = min(total_days, max(0, (today - project.fecha_inicio).days + 1))
     expected_progress = (Decimal(elapsed_days) / Decimal(total_days)) * Decimal("100")
-    return quantize_percentage(max(ZERO, expected_progress - decimal_or_zero(project.porcentaje_avance)))
+    actual = decimal_or_zero(project.porcentaje_avance) if physical is None else physical
+    return quantize_percentage(max(ZERO, expected_progress - actual))
 
 
 def calculate_project_health(
@@ -10885,6 +10941,7 @@ def calculate_project_health(
     estimaciones_pendientes: int,
     tareas_criticas_atrasadas: int,
     tareas_criticas_desviadas: int,
+    physical: Decimal | None = None,
 ) -> tuple[str, str, list[str]]:
     reasons: list[str] = []
     project_status = str(project.estatus or "").lower()
@@ -10894,7 +10951,7 @@ def calculate_project_health(
         and project.fecha_fin_planificada < today
     )
     over_budget = presupuesto > ZERO and costo_real > presupuesto
-    progress_gap = calculate_expected_progress_gap(project, today=today)
+    progress_gap = calculate_expected_progress_gap(project, today=today, physical=physical)
 
     red_conditions = False
     yellow_conditions = False
@@ -11164,7 +11221,9 @@ def get_pm_executive_report(
     risks: list[PMExecutiveRiskOut] = []
     health_rank = {"verde": 0, "amarillo": 1, "rojo": 2}
 
+    progress_map = project_progress_map(db, pm_context.empresa_id, projects)
     for project in projects:
+        progress = progress_map[project.id]
         summary = cost_map.get(project.id)
         presupuesto = decimal_or_zero(summary.presupuesto_detallado_venta if summary else ZERO)
         if presupuesto <= ZERO:
@@ -11215,6 +11274,7 @@ def get_pm_executive_report(
 
         health, health_label, health_reasons = calculate_project_health(
             project=project,
+            physical=progress.value,
             today=today,
             desviacion_dias=desviacion_dias,
             presupuesto=presupuesto,
@@ -11237,7 +11297,8 @@ def get_pm_executive_report(
                 prioridad=project.prioridad,
                 responsable_id=project.responsable_user_id,
                 responsable_nombre=project.responsable_nombre_snapshot,
-                porcentaje_avance=decimal_or_zero(project.porcentaje_avance),
+                porcentaje_avance=progress.value,
+                **progress.metadata(),
                 fecha_inicio=project.fecha_inicio,
                 fecha_fin_planificada=project.fecha_fin_planificada,
                 fecha_fin_actual=fecha_fin_actual,
@@ -12358,7 +12419,7 @@ def build_project_baseline_readiness_context(
             "status": project.estatus,
             "start": project.fecha_inicio.isoformat() if project.fecha_inicio else None,
             "planned_finish": project.fecha_fin_planificada.isoformat() if project.fecha_fin_planificada else None,
-            "progress": str(decimal_or_zero(project.porcentaje_avance)),
+            "progress": str(physical_progress(project, tasks).value),
         },
         "tasks": [{
             "id": task.id, "title": task.titulo,
@@ -12466,7 +12527,7 @@ def build_project_baseline_snapshot(
             "prioridad": project.prioridad,
             "fecha_inicio": project.fecha_inicio.isoformat() if project.fecha_inicio else None,
             "fecha_fin_planificada": project.fecha_fin_planificada.isoformat() if project.fecha_fin_planificada else None,
-            "porcentaje_avance": str(decimal_or_zero(project.porcentaje_avance)),
+            "porcentaje_avance": str(physical_progress(project, tasks).value),
             "presupuesto_estimado": str(decimal_or_zero(project.presupuesto_estimado)),
         },
         "costs": {
@@ -12666,7 +12727,7 @@ def create_project_baseline(
         costo_estimado_base=detailed_cost,
         precio_venta_base=price_base,
         margen_base=margin_base,
-        porcentaje_avance_base=quantize_percentage(decimal_or_zero(project.porcentaje_avance)),
+        porcentaje_avance_base=physical_progress(project, tasks).value,
         ruta_critica_json=json_dumps_safe(critical_path.model_dump(mode="json")),
         snapshot_json=json_dumps_safe(snapshot),
         created_by=pm_context.user.id,
@@ -14771,7 +14832,7 @@ def get_portal_project(
         codigo=project.codigo,
         estatus=project.estatus,
         prioridad=project.prioridad,
-        porcentaje_avance=decimal_or_zero(project.porcentaje_avance),
+        porcentaje_avance=physical_progress(project, tasks).value,
         fecha_inicio=project.fecha_inicio,
         fecha_fin_planificada=project.fecha_fin_planificada,
         access_mode=invite.modo_acceso,

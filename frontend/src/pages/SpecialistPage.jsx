@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { physicalPercent, progressSource } from "./pm/physicalProgress";
 import { assignmentKey } from "../auth/accessWatch";
 import { useAuth } from "../auth/AuthContext";
 import { apiRequest } from "../api/client";
@@ -109,7 +110,11 @@ function Projects({ data, send }) {
       {current && <button type="button" className="ops-secondary" onClick={() => edit(null)}>Cancelar edición</button>}
     </Entry>
     <List title="Proyectos" items={data.proyectos} render={r => <div className="ops-between">
-      <div><strong>{r.nombre}</strong><p>{r.estatus} · {r.fecha_fin_planificada ?? "Sin fecha prevista"}</p></div>
+      <div>
+        <strong>{r.nombre}</strong>
+        <p>{r.estatus} · {r.fecha_fin_planificada ?? "Sin fecha prevista"}</p>
+        {r.metodo_avance && <p>Avance físico {physicalPercent(r.porcentaje_avance)} · {progressSource(r)}</p>}
+      </div>
       <button type="button" className="ops-secondary" onClick={() => edit(r)}>Editar proyecto</button>
     </div>} />
     {data.tareas_habilitadas && data.proyectos.length > 0 && <>

@@ -105,9 +105,13 @@ test('F03 six POS direct URLs survive SPA resolution and retain view query', () 
 
 test('F03 reload uses persisted session and menu navigation retains unrelated query parameters', () => {
   const auth = readFileSync(new URL('../src/auth/AuthContext.jsx', import.meta.url), 'utf8');
-  assert.match(auth, /useState\(\(\) => window.localStorage.getItem\(TOKEN_KEY\)\)/);
-  assert.match(auth, /useState\(\(\) => window.localStorage.getItem\(EMPRESA_KEY\)\)/);
-  assert.match(auth, /const TOKEN_KEY = "capella_ops_token"/);
+  const session = readFileSync(new URL('../src/auth/tabSession.js', import.meta.url), 'utf8');
+  assert.match(auth, /createTabSession\(window\)/);
+  assert.match(auth, /useState\(session.current\?\.token/);
+  assert.match(auth, /useState\(session.current\?\.empresaId/);
+  assert.match(session, /win\.sessionStorage\.getItem\(KEY\)/);
+  assert.match(session, /win\.sessionStorage\.setItem\(KEY, JSON\.stringify\(next\)\)/);
+  assert.doesNotMatch(auth, /localStorage/);
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
   assert.match(app, /path="\/pos"/);
   assert.match(app, /if \(!ready\)/);

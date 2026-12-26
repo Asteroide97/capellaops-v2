@@ -27,7 +27,7 @@ from app.schemas import crm as sales, pm as projects, procurement as orders
 from app.services import procurement, inventory
 from app.services.access import permissions_for, require_permission
 from app.services.staff_roles import require_warehouse
-from app.services.pm import get_pm_context
+from app.services.pm import get_pm_context, physical_progress
 
 router = APIRouter(prefix="/specialists", tags=["specialists"])
 
@@ -261,15 +261,35 @@ class Progress(StrictRequest):
 def project_list(ctx=Depends(project_manager), db: Session = Depends(get_db)):
     state = get_pm_context(db, ctx)
     tenant = state.empresa_id
-    project_rows = records(db, select(PMProyecto.id, PMProyecto.nombre, PMProyecto.estatus, PMProyecto.fecha_fin_planificada)
-                            .where(PMProyecto.empresa_id == tenant, PMProyecto.responsable_user_id == ctx.user.id,
-                                     PMProyecto.activo == True).order_by(PMProyecto.nombre))
-    tasks = records(db, select(PMTarea.id, PMTarea.proyecto_id, PMTarea.titulo, PMTarea.estatus,
-                              PMTarea.porcentaje_avance, PMTarea.fecha_vencimiento)
-                    .join(PMProyecto, PMProyecto.id == PMTarea.proyecto_id)
-                    .where(PMTarea.empresa_id == tenant, PMProyecto.empresa_id == tenant,
-                           PMProyecto.responsable_user_id == ctx.user.id, PMProyecto.activo == True, PMTarea.activo == True)
-                    .order_by(PMTarea.orden, PMTarea.id)) if state.config.pm_tareas_enabled else []
+    assigned = db.execute(select(
+        PMProyecto.id, PMProyecto.empresa_id, PMProyecto.nombre, PMProyecto.estatus,
+        PMProyecto.fecha_fin_planificada, PMProyecto.porcentaje_avance,
+    ).where(PMProyecto.empresa_id == tenant, PMProyecto.responsable_user_id == ctx.user.id,
+            PMProyecto.activo == True).order_by(PMProyecto.nombre)).all()
+    grouped = {project.id: [] for project in assigned}
+    tasks = []
+    if state.config.pm_tareas_enabled:
+        rows = db.execute(select(
+            PMTarea.id, PMTarea.empresa_id, PMTarea.proyecto_id, PMTarea.titulo, PMTarea.estatus,
+            PMTarea.porcentaje_avance, PMTarea.fecha_vencimiento, PMTarea.activo, PMTarea.estimacion_horas,
+        ).join(PMProyecto, PMProyecto.id == PMTarea.proyecto_id).where(
+            PMTarea.empresa_id == tenant, PMProyecto.empresa_id == tenant,
+            PMProyecto.responsable_user_id == ctx.user.id, PMProyecto.activo == True, PMTarea.activo == True,
+        ).order_by(PMTarea.orden, PMTarea.id))
+        for task in rows:
+            if task.proyecto_id in grouped:
+                grouped[task.proyecto_id].append(task)
+                tasks.append(dict(id=task.id, proyecto_id=task.proyecto_id, titulo=task.titulo,
+                                  estatus=task.estatus, porcentaje_avance=task.porcentaje_avance,
+                                  fecha_vencimiento=task.fecha_vencimiento))
+    project_rows = []
+    for project in assigned:
+        row = dict(id=project.id, nombre=project.nombre, estatus=project.estatus,
+                   fecha_fin_planificada=project.fecha_fin_planificada)
+        if state.config.pm_tareas_enabled:
+            summary = physical_progress(project, grouped[project.id])
+            row.update(porcentaje_avance=summary.value, **summary.metadata())
+        project_rows.append(row)
     return {"proyectos": project_rows, "tareas": tasks, "tareas_habilitadas": state.config.pm_tareas_enabled}
 
 

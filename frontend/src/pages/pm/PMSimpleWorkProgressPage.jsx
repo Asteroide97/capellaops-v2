@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { physicalPercent, progressSource } from "./physicalProgress";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -125,13 +126,7 @@ function getTrafficLightMeta(value) {
   return trafficLightOptions[value] ?? { label: safeDisplayText(value, "Sin fecha"), tone: "neutral" };
 }
 
-function formatPercentValue(value) {
-  const numericValue = Number(value ?? 0);
-  if (Number.isNaN(numericValue)) {
-    return "0%";
-  }
-  return `${numericValue.toFixed(Number.isInteger(numericValue) ? 0 : 1)}%`;
-}
+const formatPercentValue = physicalPercent;
 
 function toDateInputValue(value) {
   if (!value) {
@@ -160,10 +155,10 @@ function formatOptionalMoney(value) {
   return hasValue(value) ? formatMoney(value) : "—";
 }
 
-function buildProgressPayload(form) {
+function buildProgressPayload(form, project) {
   return {
     comentario: form.comentario.trim(),
-    avance_porcentaje: Number(form.avance_porcentaje || 0),
+    ...(project?.tareas_computables ? {} : { avance_porcentaje: Number(form.avance_porcentaje || 0) }),
     estado_operativo: form.estado_operativo || null,
     proximo_paso: form.proximo_paso.trim() || null,
     bloqueo_actual: form.bloqueo_actual.trim() || null,
@@ -331,7 +326,7 @@ export default function PMSimpleWorkProgressPage() {
         projectId: progressProject.proyecto_id,
         token,
         empresaId,
-        payload: buildProgressPayload(progressForm),
+        payload: buildProgressPayload(progressForm, progressProject),
       });
 
       setSuccess("Avance actualizado.");
@@ -493,7 +488,7 @@ export default function PMSimpleWorkProgressPage() {
                 "Trabajo / Cotización",
                 "Responsable",
                 "Estado",
-                "Avance %",
+                "Avance físico",
                 "Fecha compromiso",
                 "Próximo paso",
                 "Bloqueo actual",
@@ -522,7 +517,7 @@ export default function PMSimpleWorkProgressPage() {
                           {getOperationalStatusLabel(row.estado_operativo)}
                         </StatusBadge>
                       </td>
-                      <td>{formatPercentValue(row.avance_porcentaje)}</td>
+                <td>{formatPercentValue(row.avance_porcentaje)}<div className="inventory-cell-sub">{progressSource(row)}</div></td>
                       <td>{formatPmCalendarDate(row.fecha_compromiso)}</td>
                       <td>{safeDisplayText(row.proximo_paso, "Sin siguiente paso")}</td>
                       <td>{safeDisplayText(row.bloqueo_actual, "Sin bloqueo")}</td>
@@ -602,7 +597,7 @@ export default function PMSimpleWorkProgressPage() {
               <strong>{getOperationalStatusLabel(progressProject.estado_operativo)}</strong>
             </div>
             <div>
-              <p className="table-note">Avance actual</p>
+              <p className="table-note">Avance físico</p>
               <strong>{formatPercentValue(progressProject.avance_porcentaje)}</strong>
             </div>
           </div>
@@ -632,13 +627,14 @@ export default function PMSimpleWorkProgressPage() {
                 value={progressForm.comentario}
               />
             </Field>
-            <Field hint="Valor entre 0 y 100." label="Avance %">
+            <Field hint={progressSource(progressProject) || "Valor entre 0 y 100."} label="Avance físico (%)">
               <input
                 max="100"
                 min="0"
                 onChange={(event) => setProgressForm((current) => ({ ...current, avance_porcentaje: event.target.value }))}
                 required
-                step="1"
+                disabled={Boolean(progressProject?.tareas_computables)}
+                step="0.01"
                 type="number"
                 value={progressForm.avance_porcentaje}
               />

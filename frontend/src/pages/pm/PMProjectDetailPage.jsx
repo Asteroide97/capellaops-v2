@@ -1,4 +1,5 @@
 import StaffAssignment from "../StaffAssignment";
+import { physicalPercent, progressSource } from "./physicalProgress";
 import { projectBudgetView } from "./projectBudgetView";
 ﻿import { useEffect, useMemo, useState } from "react";
 import {
@@ -1727,7 +1728,7 @@ export default function PMProjectDetailPage() {
       )}
 
       <section className="inventory-metric-grid inventory-metric-grid-5">
-        <MetricCard icon={<Gauge size={18} strokeWidth={1.9} />} label="Avance" meta="Calculado desde tareas activas" tone="info" value={formatPercent(project.porcentaje_avance)} />
+        <MetricCard icon={<Gauge size={18} strokeWidth={1.9} />} label="Avance físico" meta={progressSource(project)} tone="info" value={physicalPercent(project.porcentaje_avance)} />
         <MetricCard icon={<CheckSquare size={18} strokeWidth={1.9} />} label="Tareas activas" meta="Pendientes y en ejecución" tone="success" value={formatNumber(activeTasks.length)} />
         <MetricCard icon={<Users size={18} strokeWidth={1.9} />} label="Miembros" meta="Equipo asignado" tone="neutral" value={formatNumber(activeMembers.length)} />
         <MetricCard icon={<Calendar size={18} strokeWidth={1.9} />} label="Vencidas" meta="Requieren atención" tone={overdueTasks.length > 0 ? "danger" : "neutral"} value={formatNumber(overdueTasks.length)} />

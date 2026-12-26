@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { physicalPercent } from "./physicalProgress";
 import { Calendar, FileText, MessageSquare, RefreshCw } from "lucide-react";
 import { useParams } from "react-router-dom";
 
@@ -129,7 +130,7 @@ export default function PMPublicPortalPage() {
       {success ? <div className="inventory-inline-feedback inventory-inline-feedback-success">{success}</div> : null}
 
       <div className="inventory-metrics-grid pm-public-portal-metrics">
-        <MetricCard label="Avance" value={formatPercent(portalProject?.porcentaje_avance ?? 0)} />
+        <MetricCard label="Avance físico" value={physicalPercent(portalProject?.porcentaje_avance ?? 0)} />
         <MetricCard label="Pendientes" value={String(portalProject?.tasks_summary?.pendientes ?? 0)} />
         <MetricCard label="En progreso" value={String(portalProject?.tasks_summary?.en_progreso ?? 0)} />
         <MetricCard label="Completadas" value={String(portalProject?.tasks_summary?.completadas ?? 0)} />
