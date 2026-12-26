@@ -1,4 +1,4 @@
-"""Employee enrollment with synthetic accounts and mocked SMS only."""
+"""Employee enrollment with synthetic accounts and mocked email delivery only."""
 from datetime import datetime, timedelta, timezone
 import unittest
 from unittest.mock import patch
@@ -25,17 +25,18 @@ class EmployeeSignup(unittest.TestCase):
         self.db.delete(self.person)
         self.db.commit()
         self.token = self.code()
-        self.payload = dict(email=self.email, nombre_completo="Prueba Local", password="synthetic-only-123",
-                            country_code="+52", phone_number="8112345678", invitation_token=self.token)
-        self.start_mock = self.enterContext(patch.object(auth, "start_phone_verification"))
-        self.sms = self.enterContext(patch.object(auth, "check_phone_verification", return_value=True))
+        self.payload = dict(email=self.email, nombre_completo="Prueba Local", invitation_token=self.token)
+        self.start_mock = self.enterContext(patch.object(auth.mail, "send_email"))
+        self.enterContext(patch.object(auth.mail.secrets, "randbelow", return_value=123456))
+        self.enterContext(patch.object(auth.get_settings(), "secret_key", "qa-only-" * 6))
+        self.input_code = "123456"
         self.captcha = self.enterContext(patch.object(auth, "verify_recaptcha_token"))
 
     def start(self):
         return auth.employee_start(EmployeeStartRequest(**self.payload), REQ, self.db).pending_id
 
     def verify(self, key):
-        return auth.employee_verify(EmployeeVerifyRequest(pending_id=key, code="123456",
+        return auth.employee_verify(EmployeeVerifyRequest(pending_id=key, code=self.input_code, password="synthetic-only-123",
                                     invitation_token=self.token), REQ, self.db)
 
     def no_user(self):
@@ -58,7 +59,10 @@ class EmployeeSignup(unittest.TestCase):
         member = self.db.scalars(select(EmpresaUsuario).where(EmpresaUsuario.usuario_id == response.user.id)).one()
         self.assertEqual((member.empresa_id, member.role, member.warehouse_ids),
                          (self.company.id, "almacenista", [self.w]))
-        self.assertIsNotNone(self.db.get(Usuario, member.usuario_id).phone_verified_at)
+        user = self.db.get(Usuario, member.usuario_id)
+        self.assertIsNotNone(user.email_verified_at)
+        self.assertIsNone(user.phone_verified_at)
+        self.assertIsNone(user.phone_e164)
         with self.assertRaises(HTTPException):
             self.verify(key)
 
@@ -73,9 +77,9 @@ class EmployeeSignup(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 EmployeeStartRequest(**self.payload, **{field: "admin"})
 
-    def test_wrong_sms(self):
+    def test_wrong_email_code(self):
         key = self.start()
-        self.sms.return_value = False
+        self.input_code = "123457"
         with self.assertRaises(HTTPException):
             self.verify(key)
         self.assertEqual(self.db.get(PendingRegistration, key).attempts, 1)
@@ -86,10 +90,10 @@ class EmployeeSignup(unittest.TestCase):
         key = self.start()
         with self.assertRaises(HTTPException):
             auth.register_verify(RegisterVerifyRequest(pending_id=key, code="123456"), REQ, self.db)
-        self.sms.assert_not_called()
+        self.assertEqual(self.db.get(PendingRegistration, key).attempts, 0)
         self.no_user()
 
-    def test_cancel_after_sms(self):
+    def test_cancel_after_email_code(self):
         key = self.start()
         invitations.cancel(self.key, REQ, self.ctx, self.db)
         with self.assertRaises(HTTPException):
@@ -133,7 +137,8 @@ class EmployeeSignup(unittest.TestCase):
 
     def test_resend_invalidates_previous_session(self):
         first = self.start()
-        self.db.get(PendingRegistration, first).last_sent_at = datetime.now(timezone.utc) - timedelta(days=1)
+        previous = self.db.get(auth.mail.EmailChallenge, auth.mail.key_for("employee", self.email))
+        previous.sent_at = datetime.now(timezone.utc) - timedelta(minutes=2)
         self.db.commit()
         second = self.start()
         self.assertNotEqual(first, second)

@@ -27,7 +27,7 @@ const stepMeta = {
   [STEP_PLAN]: {
     index: 3,
     title: "Plan inicial y verificación",
-    description: "Elige un plan inicial y valida la solicitud antes de enviar el código SMS.",
+    description: "Elige un plan inicial y valida la solicitud antes de enviar el código por correo.",
   },
 };
 
@@ -44,40 +44,17 @@ const heroSteps = [
   },
   {
     key: STEP_PLAN,
-    title: "Verificación SMS",
-    description: "Confirmamos tu teléfono antes de activar la prueba.",
+    title: "Verificación por correo",
+    description: "Confirmamos tu correo antes de activar la prueba.",
   },
 ];
 
 const planOptions = registrationPlans(commercial);
 
-const countryOptions = [
-  { value: "mx", label: "México (+52)", countryCode: "+52", placeholder: "8117777777" },
-  { value: "us_ca", label: "Estados Unidos / Canadá (+1)", countryCode: "+1", placeholder: "2125550123" },
-  { value: "es", label: "España (+34)", countryCode: "+34", placeholder: "600111222" },
-  { value: "co", label: "Colombia (+57)", countryCode: "+57", placeholder: "3001234567" },
-  { value: "ar", label: "Argentina (+54)", countryCode: "+54", placeholder: "91123456789" },
-  { value: "cl", label: "Chile (+56)", countryCode: "+56", placeholder: "912345678" },
-  { value: "pe", label: "Perú (+51)", countryCode: "+51", placeholder: "912345678" },
-  { value: "br", label: "Brasil (+55)", countryCode: "+55", placeholder: "11987654321" },
-  { value: "other", label: "Otro", countryCode: "", placeholder: "5512345678" },
-];
-
 const companyValidationFields = ["empresa_nombre", "empresa_email_contacto"];
-const adminValidationFields = ["nombre_completo", "email", "country_code", "phone_number", "password", "confirm_password"];
+const adminValidationFields = ["nombre_completo", "email", "password", "confirm_password"];
 const planValidationFields = ["plan_code"];
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-
-function normalizeCountryCodeInput(value) {
-  const digits = value.replace(/\D/g, "");
-  return digits ? `+${digits}` : "";
-}
-
-
-function cleanPhoneNumber(value) {
-  return value.replace(/\D/g, "");
-}
 
 
 function normalizeOptionalText(value) {
@@ -109,17 +86,11 @@ function translateRegisterError(message) {
   if (normalized.includes("ya existe un usuario con ese correo")) {
     return "Este correo ya está registrado. Inicia sesión o usa otro correo.";
   }
-  if (normalized.includes("este telefono ya esta registrado") || normalized.includes("este teléfono ya está registrado")) {
-    return "Este teléfono ya está registrado.";
-  }
-  if (normalized.includes("numero de telefono invalido") || normalized.includes("número de teléfono inválido")) {
-    return "Revisa el teléfono. Debe incluir 10 dígitos o el formato válido de tu país.";
-  }
   if (normalized.includes("no se pudo conectar con el backend")) {
     return "El servidor tardó demasiado en responder. Intenta nuevamente.";
   }
   if (normalized.includes("codigo incorrecto") || normalized.includes("código incorrecto")) {
-    return "El código no es correcto. Revisa el SMS e intenta nuevamente.";
+    return "El código no es correcto. Revisa el correo e intenta nuevamente.";
   }
   if (normalized.includes("el codigo expiro") || normalized.includes("el código expiró")) {
     return "El código venció. Solicita uno nuevo.";
@@ -143,7 +114,6 @@ export default function RegisterPage() {
   const navigate = useNavigate();
   const { registerStart, registerVerify } = useAuth();
   const [currentStep, setCurrentStep] = useState(STEP_EMPRESA);
-  const [countrySelection, setCountrySelection] = useState("mx");
   const [showOptionalCompanyDetails, setShowOptionalCompanyDetails] = useState(false);
   const [showPasswords, setShowPasswords] = useState(false);
   const [form, setForm] = useState({
@@ -159,15 +129,13 @@ export default function RegisterPage() {
     empresa_direccion: "",
     nombre_completo: "",
     email: "",
-    country_code: "+52",
-    phone_number: "",
     password: "",
     confirm_password: "",
     plan_code: "basico",
   });
   const [verification, setVerification] = useState({
     pending_id: "",
-    masked_phone: "",
+    masked_email: "",
     code: "",
   });
   const [message, setMessage] = useState("");
@@ -179,12 +147,8 @@ export default function RegisterPage() {
 
   const recaptchaEnabled = useMemo(() => isRecaptchaEnabled(), []);
   const recaptchaConfigured = useMemo(() => hasRecaptchaSiteKey(), []);
-  const selectedCountryOption = useMemo(
-    () => countryOptions.find((option) => option.value === countrySelection) ?? countryOptions[0],
-    [countrySelection],
-  );
   const activeHeroStep = currentStep === STEP_VERIFY ? STEP_PLAN : currentStep;
-  const verificationPhonePreview = verification.masked_phone || `${normalizeCountryCodeInput(form.country_code)} ${cleanPhoneNumber(form.phone_number)}`.trim();
+  const verificationEmail = verification.masked_email || form.email.trim();
   const currentWizardMeta = stepMeta[currentStep === STEP_VERIFY ? STEP_PLAN : currentStep];
   const hasCompanyOptionalValues = Boolean(
     normalizeRequiredText(form.empresa_razon_social) ||
@@ -265,8 +229,6 @@ export default function RegisterPage() {
   function validateAdminStep() {
     const nextErrors = {};
     const adminEmail = normalizeRequiredText(form.email);
-    const phoneDigits = cleanPhoneNumber(form.phone_number);
-    const countryCode = normalizeCountryCodeInput(form.country_code);
 
     if (!normalizeRequiredText(form.nombre_completo)) {
       nextErrors.nombre_completo = "Escribe el nombre completo del administrador.";
@@ -275,16 +237,6 @@ export default function RegisterPage() {
       nextErrors.email = "Escribe el correo del administrador.";
     } else if (!isValidEmail(adminEmail)) {
       nextErrors.email = "Revisa el correo. Debe tener formato nombre@dominio.com.";
-    }
-    if (!countryCode) {
-      nextErrors.country_code = "Escribe un código de país válido.";
-    }
-    if (!phoneDigits) {
-      nextErrors.phone_number = "Revisa el teléfono. Debe incluir 10 dígitos.";
-    } else if (["mx", "us_ca"].includes(countrySelection) && phoneDigits.length !== 10) {
-      nextErrors.phone_number = "Revisa el teléfono. Debe incluir 10 dígitos.";
-    } else if (phoneDigits.length < 8) {
-      nextErrors.phone_number = "Revisa el teléfono. Debe incluir un número válido.";
     }
     if (!form.password) {
       nextErrors.password = "Escribe una contraseña.";
@@ -326,13 +278,6 @@ export default function RegisterPage() {
   }
 
   function buildRegisterPayload() {
-    const countryCode = normalizeCountryCodeInput(form.country_code);
-    const phoneNumber = cleanPhoneNumber(form.phone_number);
-
-    if (!countryCode || !phoneNumber) {
-      throw new Error("Revisa el teléfono. Debe incluir 10 dígitos o el formato válido de tu país.");
-    }
-
     return {
       empresa_nombre: normalizeRequiredText(form.empresa_nombre),
       empresa_razon_social: normalizeOptionalText(form.empresa_razon_social),
@@ -346,8 +291,6 @@ export default function RegisterPage() {
       empresa_direccion: normalizeOptionalText(form.empresa_direccion),
       nombre_completo: normalizeRequiredText(form.nombre_completo),
       email: normalizeRequiredText(form.email),
-      country_code: countryCode,
-      phone_number: phoneNumber,
       password: form.password,
       plan_code: form.plan_code,
     };
@@ -372,7 +315,7 @@ export default function RegisterPage() {
 
       setVerification({
         pending_id: response.pending_id,
-        masked_phone: response.masked_phone,
+        masked_email: response.masked_email,
         code: "",
       });
       setCurrentStep(STEP_VERIFY);
@@ -383,7 +326,7 @@ export default function RegisterPage() {
         console.warn("[register] register_start_failed", submitError);
       }
       const nextMessage = submitError instanceof Error ? submitError.message : "";
-      setError(translateRegisterError(nextMessage || "No se pudo enviar el código SMS."));
+      setError(translateRegisterError(nextMessage || "No se pudo enviar el código por correo."));
     } finally {
       setLoading(false);
     }
@@ -652,58 +595,6 @@ export default function RegisterPage() {
           {fieldErrors.email ? <span className="field-error">{fieldErrors.email}</span> : null}
         </label>
 
-        <div className="split-fields">
-          <label>
-            País / código de país
-            <select
-              onChange={(event) => {
-                const nextValue = event.target.value;
-                const nextOption = countryOptions.find((option) => option.value === nextValue) ?? countryOptions[0];
-                setCountrySelection(nextValue);
-                updateForm("country_code", nextOption.countryCode);
-              }}
-              value={countrySelection}
-            >
-              {countryOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {countrySelection === "other" ? (
-            <label>
-              Código manual
-              <input
-                inputMode="tel"
-                maxLength={6}
-                onChange={(event) => updateForm("country_code", normalizeCountryCodeInput(event.target.value))}
-                placeholder="+502"
-                required
-                type="text"
-                value={form.country_code}
-              />
-              {fieldErrors.country_code ? <span className="field-error">{fieldErrors.country_code}</span> : null}
-            </label>
-          ) : null}
-        </div>
-
-        <label>
-          Teléfono
-          <input
-            autoComplete="tel-national"
-            inputMode="tel"
-            maxLength={20}
-            onChange={(event) => updateForm("phone_number", cleanPhoneNumber(event.target.value))}
-            placeholder={selectedCountryOption.placeholder}
-            required
-            type="text"
-            value={form.phone_number}
-          />
-          {fieldErrors.phone_number ? <span className="field-error">{fieldErrors.phone_number}</span> : null}
-        </label>
-
         <div className="register-password-grid">
           <label className="register-password-field">
             Contraseña
@@ -762,7 +653,7 @@ export default function RegisterPage() {
       <section className="register-section">
         <div className="auth-form-section-header">
           <h3>Plan inicial y verificación</h3>
-          <p>La prueba de {commercial.trialDays} días comienza cuando verificas tu teléfono por SMS. El timbrado de CFDI no está incluido. Si deseas contratar, un asesor te ayudará a elegir el pago mensual o anual.</p>
+          <p>La prueba de {commercial.trialDays} días comienza cuando verificas tu correo. El timbrado de CFDI no está incluido. Si deseas contratar, un asesor te ayudará a elegir el pago mensual o anual.</p>
         </div>
 
         <div className="register-plan-grid" role="group" aria-label="Plan inicial">
@@ -794,7 +685,7 @@ export default function RegisterPage() {
             {!recaptchaEnabled
               ? "reCAPTCHA está desactivado temporalmente en el frontend para pruebas."
               : recaptchaConfigured
-                ? "Validamos la solicitud antes de enviar el código SMS."
+                ? "Validamos la solicitud antes de enviar el código por correo."
                 : "reCAPTCHA no está configurado."}
           </span>
         </div>
@@ -815,7 +706,7 @@ export default function RegisterPage() {
 
         {currentStep === STEP_PLAN ? (
           <button className="primary-button" disabled={loading} type="submit">
-            {loading ? "Enviando código..." : "Enviar código por SMS"}
+            {loading ? "Enviando código..." : "Enviar código por correo"}
           </button>
         ) : (
           <button className="primary-button" type="submit">
@@ -835,7 +726,7 @@ export default function RegisterPage() {
           Elige un plan según los almacenes, usuarios y funciones que necesita tu equipo.
         </p>
         <div className="security-note auth-hero-note">
-          <strong>La empresa se crea hasta confirmar el código SMS.</strong>
+          <strong>La empresa se crea hasta confirmar el código por correo.</strong>
           <span>En ese momento comienzan tus {commercial.trialDays} días de prueba.</span>
         </div>
 
@@ -856,9 +747,9 @@ export default function RegisterPage() {
         <form className="auth-card" onSubmit={handleVerify}>
           <div className="auth-card-header">
             <div>
-              <p className="eyebrow">Verificación SMS</p>
-              <h2>Verifica tu teléfono</h2>
-              <p>Enviamos un código SMS a {verificationPhonePreview}.</p>
+              <p className="eyebrow">Verificación por correo</p>
+              <h2>Verifica tu correo</h2>
+              <p>Enviamos un código a {verificationEmail}.</p>
             </div>
             {renderStepPills()}
           </div>
@@ -873,8 +764,8 @@ export default function RegisterPage() {
               <strong>{form.nombre_completo}</strong>
             </div>
             <div className="register-summary-card">
-              <span>Teléfono</span>
-              <strong>{verificationPhonePreview}</strong>
+              <span>Correo</span>
+              <strong>{verificationEmail}</strong>
             </div>
           </div>
 
@@ -930,7 +821,7 @@ export default function RegisterPage() {
             }}
             type="button"
           >
-            Cambiar teléfono
+            Cambiar correo
           </button>
         </form>
       ) : (

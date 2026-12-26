@@ -99,8 +99,8 @@ def cancel(invitation_id: str, request: Request, context: TenantContext = Depend
 @router.post("/accept")
 def accept(payload: AcceptRequest, request: Request, token: dict = Depends(get_token_payload),
            user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    if token.get("impersonation") or not user.is_active or not user.phone_verified_at:
-        raise HTTPException(403, "Inicia sesión con tu propia cuenta con teléfono verificado.")
+    if token.get("impersonation") or not user.is_active or not (user.email_verified_at or user.phone_verified_at):
+        raise HTTPException(403, "Inicia sesión con tu propia cuenta verificada.")
     company, item, grants = resolve_invitation(db, user.email, payload.invitation_token, user.id)
     attach_member(db, request, user, item, grants)
     try:

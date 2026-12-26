@@ -1,3 +1,4 @@
+import { getRecaptchaToken } from "../lib/recaptcha";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -11,7 +12,6 @@ import { useAuth } from "../auth/AuthContext";
 
 
 const RESET_START_MESSAGE = "Si los datos coinciden, enviaremos un codigo de verificacion.";
-const MEXICO_COUNTRY_CODE = "+52";
 
 
 function buildInitialResetForm(email = "") {
@@ -39,31 +39,6 @@ function getResetErrorMessage(step, error) {
   }
 
   return "No se pudo actualizar la contrasena en este momento. Intenta nuevamente.";
-}
-
-
-function sanitizeMexPhone(value) {
-  return String(value || "").replace(/\D/g, "").slice(0, 10);
-}
-
-
-function formatMexPhone(value) {
-  const digits = sanitizeMexPhone(value);
-  if (!digits) {
-    return "";
-  }
-
-  const part1 = digits.slice(0, 3);
-  const part2 = digits.slice(3, 6);
-  const part3 = digits.slice(6, 10);
-
-  return [part1, part2, part3].filter(Boolean).join(" ");
-}
-
-
-function buildMexPhoneE164(phoneDigits) {
-  const digits = sanitizeMexPhone(phoneDigits);
-  return `${MEXICO_COUNTRY_CODE}${digits}`;
 }
 
 
@@ -159,15 +134,12 @@ export default function LoginPage() {
 
     try {
       if (resetStep === 1) {
-        const cleanPhone = sanitizeMexPhone(resetForm.phoneDigits);
-        if (cleanPhone.length !== 10) {
-          setResetError("Ingresa un telefono valido de 10 digitos.");
-          return;
-        }
-
+        const cleanPhone = resetForm.phoneDigits.trim();
+        const recaptcha = await getRecaptchaToken("password_reset");
         const response = await startPasswordReset({
           email: resetForm.email.trim(),
-          phone: buildMexPhoneE164(cleanPhone),
+          recaptcha_token: recaptcha,
+          phone: cleanPhone,
         });
         setResetToken("");
         setResetForm((current) => ({
@@ -183,11 +155,11 @@ export default function LoginPage() {
       if (resetStep === 2) {
         const response = await verifyPasswordReset({
           email: resetForm.email.trim(),
-          phone: buildMexPhoneE164(resetForm.phoneDigits),
+          phone: resetForm.phoneDigits,
           code: resetForm.code.trim(),
         });
         setResetToken(response.reset_token);
-        setResetNotice("Codigo validado. Ahora captura tu nueva contrasena.");
+        setResetNotice("Código validado. Ahora captura tu nueva contrasena.");
         setResetStep(3);
         return;
       }
@@ -319,21 +291,21 @@ export default function LoginPage() {
           <div className="auth-card-header">
             <div>
               <h2>Recuperar contrasena</h2>
-              <p>Te ayudaremos a verificar tu identidad por SMS y definir una nueva contrasena.</p>
+              <p>Te ayudaremos a verificar tu identidad por correo y definir una nueva contrasena.</p>
             </div>
             {renderStepIndicator()}
           </div>
 
           <div className="security-note">
             <strong>Privacidad</strong>
-            <span>Por seguridad, este flujo no confirma si el correo o el telefono pertenecen a una cuenta.</span>
+            <span>Por seguridad, este flujo no confirma si el correo o el teléfono pertenecen a una cuenta.</span>
           </div>
 
           {resetStep === 1 ? (
             <div className="auth-form-section">
               <div className="auth-form-section-header">
                 <h3>Datos de acceso</h3>
-                <p>Ingresa el correo y telefono registrados para recibir el codigo.</p>
+                <p>Escribe tu correo. Si antes verificaste tu cuenta por celular, agrega también el número registrado.</p>
               </div>
 
               <label>
@@ -347,39 +319,28 @@ export default function LoginPage() {
                 />
               </label>
 
-              <label>
-                Telefono
-                <div className="auth-phone-input-group">
-                  <span className="auth-phone-prefix">{MEXICO_COUNTRY_CODE}</span>
-                  <input
-                    autoComplete="tel"
-                    inputMode="numeric"
-                    maxLength={12}
-                    onChange={(event) => updateResetField("phoneDigits", sanitizeMexPhone(event.target.value))}
-                    placeholder="811 254 8064"
-                    required
-                    type="tel"
-                    value={formatMexPhone(resetForm.phoneDigits)}
-                  />
-                </div>
-                <span className="field-hint">Captura 10 digitos. Puedes pegarlo con espacios, guiones o parentesis.</span>
-              </label>
+              <details open={Boolean(resetForm.phoneDigits) || undefined}>
+                <summary>¿Verificaste tu cuenta con el celular?</summary>
+                <label>Teléfono registrado con prefijo de país
+                  <input autoComplete="tel" inputMode="tel" type="tel" maxLength={32}
+                    onChange={event => updateResetField("phoneDigits", event.target.value)}
+                    value={resetForm.phoneDigits} placeholder="+52 000 000 0000" />
+                  <span className="field-hint">Solo para la primera recuperación de una cuenta anterior. El código llegará por correo.</span>
+                </label>
+              </details>
             </div>
           ) : null}
 
           {resetStep === 2 ? (
             <div className="auth-form-section">
               <div className="auth-form-section-header">
-                <h3>Codigo de verificacion</h3>
-                <p>Captura el codigo SMS enviado al telefono registrado.</p>
+                <h3>Código de verificación</h3>
+                <p>Escribe el código recibido en tu correo. Revisa también la carpeta de spam.</p>
               </div>
 
               <div className="auth-reset-summary">
                 <span>
                   <strong>Correo:</strong> {resetForm.email}
-                </span>
-                <span>
-                  <strong>Telefono:</strong> {`${MEXICO_COUNTRY_CODE} ${formatMexPhone(resetForm.phoneDigits)}`}
                 </span>
               </div>
 
@@ -460,9 +421,9 @@ export default function LoginPage() {
               {resetLoading
                 ? "Procesando..."
                 : resetStep === 1
-                  ? "Enviar codigo"
+                  ? "Enviar código"
                   : resetStep === 2
-                    ? "Verificar codigo"
+                    ? "Verificar código"
                     : "Actualizar contrasena"}
             </button>
           </div>

@@ -68,7 +68,7 @@ export default function CommercialDashboard({token}) {
       <div className="cm-cards">{metrics.map(([key,title,Icon,tone]) =>
         <button key={key} type="button" aria-pressed={key===metric} style={{"--tone":tone}} onClick={()=>setMetric(key)}>
           <span><Icon size={18}/>{title}</span><strong>{number(total[key])}</strong>
-          <small>{key==="view" ? "Páginas vistas" : key==="verified" ? "Confirmadas por SMS" :
+          <small>{key==="view" ? "Páginas vistas" : key==="verified" ? "Altas verificadas" :
             total.view ? ratio(total[key],total.view)+" por vista" : "Sin vistas registradas"}</small>
         </button>)}</div>
       <section className="cm-panel">

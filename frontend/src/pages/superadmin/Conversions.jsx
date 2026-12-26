@@ -39,7 +39,7 @@ export default function Conversions({token}) {
   }
   return <details className="feature-card inventory-form-card" style={{gridColumn:"1 / -1"}}>
     <summary style={{cursor:"pointer",fontWeight:700}}>Conversiones comerciales</summary>
-    <p>Consulta vistas, clics, demos y altas verificadas por SMS. Para revisar un periodo anterior puedes seleccionar un archivo capella_r11 de Vercel. Sus eventos sustituyen las métricas web del periodo y se leen solo en este navegador.</p>
+    <p>Consulta vistas, clics, demos y altas verificadas. Para revisar un periodo anterior puedes seleccionar un archivo capella_r11 de Vercel. Sus eventos sustituyen las métricas web del periodo y se leen solo en este navegador.</p>
     <form onSubmit={calculate} onChange={() => {setData(null); setError("");}} className="inventory-form-grid">
       <label>Desde (UTC)<input name="from" type="date" required max={today} defaultValue={today} disabled={busy}/></label>
       <label>Hasta (UTC, incluido)<input name="to" type="date" required max={today} defaultValue={today} disabled={busy}/></label>

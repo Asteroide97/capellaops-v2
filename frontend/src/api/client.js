@@ -39,6 +39,7 @@ function buildSafeDebugBody(body) {
 
   const safeBody = {};
   for (const [key, value] of Object.entries(body)) {
+    if (["code", "new_password", "phone", "email"].includes(key)) continue;
     if (key === "password") {
       safeBody.password_present = Boolean(value);
       continue;
@@ -261,7 +262,8 @@ export function startPasswordReset(payload) {
     method: "POST",
     body: {
       email: payload.email,
-      phone: payload.phone,
+      recaptcha_token: payload.recaptcha_token,
+      phone: payload.phone || undefined,
     },
   });
 }
@@ -272,7 +274,7 @@ export function verifyPasswordReset(payload) {
     method: "POST",
     body: {
       email: payload.email,
-      phone: payload.phone,
+      phone: payload.phone || undefined,
       code: payload.code,
     },
   });

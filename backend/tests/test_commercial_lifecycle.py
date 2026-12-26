@@ -40,6 +40,7 @@ class CommercialLifecycleTests(unittest.TestCase):
     def setUp(self):
         fixtures.InventoryRequisitionListTests.setUp(self)
         seed.seed_default_plans(self.db)
+        self.enterContext(patch.object(auth.get_settings(), "secret_key", "qa-only-" * 6))
         self.rows = []
 
     tearDown = fixtures.InventoryRequisitionListTests.tearDown
@@ -109,35 +110,34 @@ class CommercialLifecycleTests(unittest.TestCase):
 
     def payload(self, plan):
         return RegisterStartRequest(empresa_nombre='Prueba de registro', nombre_completo='Prueba local',
-                                    email=f'prueba-{plan}@example.com', country_code='+52',
-                                    phone_number='0000000000', password=secrets.token_hex(14), plan_code=plan)
+                                    email=f'prueba-{plan}@example.com', password=secrets.token_hex(14), plan_code=plan)
 
     def start(self, payload):
         with patch.object(auth, 'verify_recaptcha_token'), patch.object(auth, 'datetime') as clock, \
-                patch.object(auth, 'start_phone_verification') as sms:
+                patch.object(auth.mail, 'send_email') as sent:
             clock.now.return_value = AT
             first = auth.register_start(payload, REQUEST, self.db)
-            sms.assert_called_once()
+            sent.assert_called_once()
             with self.assertRaises(HTTPException) as retry:
                 auth.register_start(payload, REQUEST, self.db)
             self.assertEqual(retry.exception.status_code, 429)
-            sms.assert_called_once()
+            sent.assert_called_once()
         self.assertEqual(self.db.scalar(select(func.count()).select_from(PendingRegistration)), 1)
         self.assertIsNone(self.db.scalar(select(Usuario.id).where(Usuario.email == payload.email)))
         self.assertIsNone(self.db.scalar(select(Empresa.id).where(Empresa.name == payload.empresa_nombre)))
-        return RegisterVerifyRequest(pending_id=first.pending_id, code='000000')
+        return RegisterVerifyRequest(pending_id=first.pending_id, code=sent.call_args.args[2])
 
     def signup(self, plan):
         body = self.payload(plan)
         verify = self.start(body)
         verified = AT + timedelta(minutes=4)
-        with patch.object(auth, 'datetime') as clock, patch.object(auth, 'check_phone_verification', return_value=True) as provider:
+        with patch.object(auth, 'datetime') as clock:
             clock.now.return_value = verified
             result = auth.register_verify(verify, REQUEST, self.db)
             with self.assertRaises(HTTPException) as duplicate:
                 auth.register_verify(verify, REQUEST, self.db)
             self.assertEqual(duplicate.exception.status_code, 400)
-            provider.assert_called_once()
+            self.assertIsNotNone(self.db.get(Usuario, result.user.id).email_verified_at)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Empresa).where(
             Empresa.name == body.empresa_nombre)), 1)
         self.assertEqual(self.db.scalar(select(func.count()).select_from(Usuario).where(
@@ -173,10 +173,10 @@ class CommercialLifecycleTests(unittest.TestCase):
     def test_trial_total(self):
         self.signup('total')
 
-    def test_sms_unavailable_does_not_leave_a_registration(self):
+    def test_email_unavailable_does_not_leave_a_registration(self):
         body = self.payload('pro')
         with patch.object(auth, 'verify_recaptcha_token'), patch.object(
-                auth, 'start_phone_verification', side_effect=auth.TwilioVerifyServiceError('Simulated outage')):
+                auth.mail, 'send_email', side_effect=auth.mail.DeliveryError('Simulated outage')):
             with self.assertRaises(HTTPException) as error:
                 auth.register_start(body, REQUEST, self.db)
         self.assertEqual(error.exception.status_code, 503)
@@ -188,12 +188,12 @@ class CommercialLifecycleTests(unittest.TestCase):
         body = self.payload('total')
         verify = self.start(body)
         end = auth.ensure_utc(self.db.get(PendingRegistration, verify.pending_id).expires_at)
-        with patch.object(auth, 'datetime') as clock, patch.object(auth, 'check_phone_verification') as sms:
+        with patch.object(auth, 'datetime') as clock, patch.object(auth.mail, 'consume') as consume:
             clock.now.return_value = end
             with self.assertRaises(HTTPException) as error:
                 auth.register_verify(verify, REQUEST, self.db)
             self.assertEqual(error.exception.status_code, 400)
-            sms.assert_not_called()
+            consume.assert_not_called()
         self.assertEqual(self.db.get(PendingRegistration, verify.pending_id).status, 'expired')
         self.assertIsNone(self.db.scalar(select(Usuario.id).where(Usuario.email == body.email)))
         self.assertIsNone(self.db.scalar(select(Empresa.id).where(Empresa.name == body.empresa_nombre)))

@@ -1,10 +1,10 @@
 import logging
-import math
+import hmac
 import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -19,7 +19,7 @@ from app.core.security import (
     hash_secret_token,
     verify_password,
 )
-from app.db.session import get_db
+from app.db.session import get_db, reserve_sqlite_writer
 from app.models import AuditLog, Empresa, EmpresaUsuario, PasswordResetToken, PendingRegistration, Plan, Usuario
 from app.schemas.auth import (
     EmployeeStartRequest,
@@ -38,7 +38,7 @@ from app.schemas.auth import (
 )
 from app.schemas.common import MembershipSummary, UserSummary
 from app.services.company import company_summary
-from app.services.phone import PhoneValidationError, mask_phone, normalize_phone, normalize_phone_e164
+from app.services.phone import PhoneValidationError, normalize_phone_e164
 from app.services.recaptcha import (
     RecaptchaConfigurationError,
     RecaptchaServiceError,
@@ -46,19 +46,13 @@ from app.services.recaptcha import (
     verify_recaptcha_token,
 )
 from app.services.seed import build_company_modules
-from app.services.twilio_verify import (
-    TwilioVerifyConfigurationError,
-    TwilioVerifyInvalidCodeError,
-    TwilioVerifyServiceError,
-    check_phone_verification,
-    start_phone_verification,
-)
+from app.services import email_verification as mail
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 PASSWORD_RESET_TOKEN_TTL_MINUTES = 15
-PASSWORD_RESET_START_MESSAGE = "Si los datos coinciden, enviaremos un codigo de verificacion."
+PASSWORD_RESET_START_MESSAGE = "Si los datos coinciden, recibirás un código por correo."
 PASSWORD_RESET_VERIFY_ERROR_MESSAGE = "No se pudo validar el codigo. Revisa los datos e intentalo de nuevo."
 
 
@@ -118,39 +112,20 @@ def ensure_plan_seeded(db: Session, plan_code: str) -> Plan:
     return plan
 
 
-def get_pending_registration(db: Session, email: str) -> PendingRegistration | None:
-    return db.scalar(select(PendingRegistration).where(PendingRegistration.email == normalize_email(email)))
-
-
-def get_pending_registration_by_id(db: Session, pending_id: str) -> PendingRegistration | None:
-    return db.get(PendingRegistration, pending_id)
-
-
-def get_pending_registration_by_phone(db: Session, phone_e164: str) -> PendingRegistration | None:
-    return db.scalar(
-        select(PendingRegistration).where(
-            PendingRegistration.phone_e164 == phone_e164,
-            PendingRegistration.status == "pending",
-        )
-    )
-
-
-def get_user_by_email(db: Session, email: str) -> Usuario | None:
-    return db.scalar(select(Usuario).where(Usuario.email == normalize_email(email)))
-
-
-def get_active_user_for_password_reset(db: Session, email: str, phone: str) -> tuple[Usuario | None, str | None]:
+def reset_user(db, email, phone):
+    user = db.scalar(select(Usuario).where(Usuario.email == normalize_email(email)))
+    if not user or not user.is_active:
+        return None
+    if user.email_verified_at:
+        return user
+    # A historical phone check is not evidence of control of the saved address.
+    if not phone or not user.phone_e164:
+        return None
     try:
-        normalized_phone = normalize_phone_e164(phone)
+        number = normalize_phone_e164(phone)["phone_e164"]
     except PhoneValidationError:
-        return None, None
-
-    user = get_user_by_email(db, email)
-    if not user or not user.is_active or not user.phone_e164:
-        return None, normalized_phone["phone_e164"]
-    if user.phone_e164 != normalized_phone["phone_e164"]:
-        return None, normalized_phone["phone_e164"]
-    return user, normalized_phone["phone_e164"]
+        return None
+    return user if number == user.phone_e164 else None
 
 
 def invalidate_password_reset_tokens(db: Session, user_id: str, now: datetime) -> None:
@@ -204,10 +179,6 @@ def _start_registration(payload, request, db):
     employee = isinstance(payload, EmployeeStartRequest)
     plan_code = None if employee else ensure_valid_plan_code(payload.plan_code)
     email = normalize_email(payload.email)
-    try:
-        normalized_phone = normalize_phone(payload.country_code, payload.phone_number)
-    except PhoneValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     now = datetime.now(timezone.utc)
 
     try:
@@ -227,7 +198,7 @@ def _start_registration(payload, request, db):
     if employee:
         company, item, _ = invitations.resolve_invitation(db, email, payload.invitation_token)
         digest, plan_code, company_name = item.code_digest, company.plan_code, company.name
-        # Release invitation locks before calling the SMS provider. Verify again at acceptance.
+        # Release invitation locks before delivery. Verify again at acceptance.
         db.rollback()
     else:
         company_name = payload.empresa_nombre.strip()
@@ -239,41 +210,14 @@ def _start_registration(payload, request, db):
             detail="Ya existe un usuario con ese correo.",
         )
 
-    existing_user_by_phone = db.scalar(select(Usuario.id).where(Usuario.phone_e164 == normalized_phone["phone_e164"]))
-    if existing_user_by_phone:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Este telefono ya esta registrado.",
-        )
-
     ensure_plan_seeded(db, plan_code)
-    pending = get_pending_registration(db, email)
-    pending_by_phone = get_pending_registration_by_phone(db, normalized_phone["phone_e164"])
-
-    if pending_by_phone and (pending is None or pending_by_phone.id != pending.id):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Este telefono ya esta registrado.",
-        )
-
-    if pending and pending.last_sent_at:
-        last_sent_at = ensure_utc(pending.last_sent_at)
-        seconds_since_last_send = (now - last_sent_at).total_seconds()
-        cooldown = settings.pending_registration_resend_cooldown_seconds
-        if seconds_since_last_send < cooldown:
-            seconds_left = math.ceil(cooldown - seconds_since_last_send)
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Espera {seconds_left} segundos antes de reenviar otro codigo.",
-            )
-
+    reserve_sqlite_writer(db)
+    pending = invitations.locked(db, PendingRegistration, PendingRegistration.email == email)
     if pending is None:
         pending = PendingRegistration(email=email)
         db.add(pending)
-    elif employee or pending.invitation_digest:
-        # A prior SMS session must never complete a different type of registration.
-        pending.id = str(uuid4())
-
+    # A resend always replaces the previous session, including a change of invitation.
+    pending.id = str(uuid4())
     pending.empresa_nombre = company_name
     for field in ("empresa_razon_social", "empresa_rfc", "empresa_giro", "empresa_telefono",
                   "empresa_pais", "empresa_estado", "empresa_ciudad", "empresa_direccion"):
@@ -282,39 +226,35 @@ def _start_registration(payload, request, db):
         normalize_email(payload.empresa_email_contacto) if not employee and payload.empresa_email_contacto else None
     )
     pending.nombre_completo = payload.nombre_completo.strip()
-    pending.country_code = normalized_phone["country_code"]
-    pending.phone_number = normalized_phone["phone_number"]
-    pending.phone_e164 = normalized_phone["phone_e164"]
-    pending.password_hash = get_password_hash(payload.password)
+    pending.country_code = pending.phone_number = pending.phone_e164 = None
+    # The employee sets a password only when presenting the emailed code.
+    pending.password_hash = "!" if employee else get_password_hash(payload.password)
     pending.plan_code = plan_code
     pending.status = "pending"
     pending.attempts = 0
-    pending.expires_at = now + timedelta(minutes=settings.pending_registration_ttl_minutes)
     pending.last_sent_at = now
     pending.invitation_digest = digest
+    pending.expires_at = now + timedelta(minutes=settings.pending_registration_ttl_minutes)
     try:
         db.flush()
-        start_phone_verification(normalized_phone["phone_e164"])
+        challenge = mail.issue(db, "employee" if employee else "register", email, pending.id, now)
+        pending.expires_at = challenge.expires_at
+        result = RegisterStartResponse(
+            ok=True, message="Te enviamos un código por correo.", pending_id=pending.id,
+            company_name=company_name if employee else None, masked_email=mail.mask(email),
+            cooldown_seconds=max(60, settings.pending_registration_resend_cooldown_seconds),
+        )
         db.commit()
-        db.refresh(pending)
+        return result
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "Ya existe un registro para este correo o teléfono.") from None
-    except TwilioVerifyConfigurationError as exc:
+        raise HTTPException(409, "Ya existe un registro para este correo.") from None
+    except HTTPException:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
-    except TwilioVerifyServiceError as exc:
+        raise
+    except mail.DeliveryError:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
-
-    return RegisterStartResponse(
-        ok=True,
-        message="Te enviamos un codigo por SMS.",
-        pending_id=pending.id,
-        company_name=company_name if employee else None,
-        masked_phone=mask_phone(normalized_phone["phone_e164"], normalized_phone["country_code"]),
-        cooldown_seconds=settings.pending_registration_resend_cooldown_seconds,
-    )
+        raise HTTPException(503, "No se pudo enviar el correo. Inténtalo más tarde.") from None
 
 
 @router.post("/register/verify", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -336,7 +276,8 @@ def _verify_registration(payload, request, db):
     settings = get_settings()
     now = datetime.now(timezone.utc)
     employee = isinstance(payload, EmployeeVerifyRequest)
-    pending = get_pending_registration_by_id(db, payload.pending_id)
+    reserve_sqlite_writer(db)
+    pending = invitations.locked(db, PendingRegistration, PendingRegistration.id == payload.pending_id)
     if pending and employee != (pending.invitation_digest is not None):
         raise HTTPException(400, invitations.INVALID)
     if employee and pending:
@@ -349,7 +290,7 @@ def _verify_registration(payload, request, db):
             detail="No hay un registro pendiente para verificar.",
         )
 
-    if pending.status in {"cancelled", "verified"}:
+    if pending.status != "pending":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Este registro pendiente ya no se puede verificar.",
@@ -380,71 +321,14 @@ def _verify_registration(payload, request, db):
             detail="Ya existe un usuario con ese correo.",
         )
 
-    if not pending.phone_e164 or not pending.country_code or not pending.phone_number:
-        pending.status = "cancelled"
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Este registro pendiente no tiene un telefono valido.",
-        )
-
-    if db.scalar(select(Usuario.id).where(Usuario.phone_e164 == pending.phone_e164)):
-        pending.status = "cancelled"
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Este telefono ya esta registrado.",
-        )
-
-    try:
-        is_valid_code = check_phone_verification(pending.phone_e164, payload.code)
-    except TwilioVerifyInvalidCodeError as exc:
-        pending.attempts += 1
-        if pending.attempts >= settings.pending_registration_max_attempts:
-            pending.status = "expired"
-            db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos. Solicita un nuevo codigo.",
-            ) from exc
-        db.commit()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except TwilioVerifyConfigurationError as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
-    except TwilioVerifyServiceError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
-
-    if not is_valid_code:
-        pending.attempts += 1
-        if pending.attempts >= settings.pending_registration_max_attempts:
-            pending.status = "expired"
-            db.commit()
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiados intentos. Solicita un nuevo codigo.",
-            )
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Codigo incorrecto.",
-        )
-
     if employee:
         empresa, item, grants = invitations.resolve_invitation(db, pending.email, payload.invitation_token)
-        current = invitations.locked(db, PendingRegistration, PendingRegistration.id == payload.pending_id,
-                                     PendingRegistration.status == "pending",
-                                     PendingRegistration.invitation_digest == item.code_digest)
-        if not current or ensure_utc(current.expires_at) <= datetime.now(timezone.utc):
-            raise HTTPException(400, invitations.INVALID)
-
+    mail.consume(db, "employee" if employee else "register", pending.email, pending.id, payload.code, now, pending=pending)
     user = Usuario(
         email=pending.email,
         full_name=pending.nombre_completo,
-        password_hash=pending.password_hash,
-        country_code=pending.country_code,
-        phone_number=pending.phone_number,
-        phone_e164=pending.phone_e164,
-        phone_verified_at=now,
+        password_hash=get_password_hash(payload.password) if employee else pending.password_hash,
+        email_verified_at=now,
     )
     if employee:
         try:
@@ -460,7 +344,7 @@ def _verify_registration(payload, request, db):
             return response
         except IntegrityError:
             db.rollback()
-            raise HTTPException(409, "El correo o teléfono ya está registrado.") from None
+            raise HTTPException(409, "El correo ya está registrado.") from None
 
     plan = ensure_plan_seeded(db, pending.plan_code)
 
@@ -502,7 +386,7 @@ def _verify_registration(payload, request, db):
                 "plan_code": plan.code,
                 "modules": PLAN_CATALOG[plan.code],
                 "campaign": campaign_key(payload.campaign),
-                "masked_phone": mask_phone(pending.phone_e164, pending.country_code),
+                "verification": "email",
             },
         )
     )
@@ -513,7 +397,7 @@ def _verify_registration(payload, request, db):
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="No se pudo finalizar el registro porque el correo, telefono o la empresa ya existen.",
+            detail="No se pudo finalizar el registro porque el correo o la empresa ya existen.",
         ) from exc
 
     db.refresh(empresa)
@@ -589,182 +473,76 @@ def login(
     return build_token_response(user, selected_membership.empresa, selected_membership)
 
 
-@router.post("/password-reset/start", response_model=PasswordResetGenericResponse)
-def password_reset_start(
-    payload: PasswordResetStartRequest,
-    db: Session = Depends(get_db),
-) -> PasswordResetGenericResponse:
-    user, phone_e164 = get_active_user_for_password_reset(db, payload.email, payload.phone)
-    if user and phone_e164:
+def deliver_reset(bind, email, phone):
+    # Always return the same start response before doing the lookup or sending.
+    with Session(bind, autoflush=False) as db:
         try:
-            start_phone_verification(phone_e164)
-        except (TwilioVerifyConfigurationError, TwilioVerifyServiceError):
-            pass
+            user = reset_user(db, email, phone)
+            if user:
+                mail.issue(db, "reset", user.email, user.id, datetime.now(timezone.utc))
+                db.commit()
+        except (mail.DeliveryError, IntegrityError):
+            db.rollback()
+            logger.warning("password_reset_email_unavailable")
+        except HTTPException:
+            db.rollback()  # Per-address delivery budget exhausted.
 
+
+@router.post("/password-reset/start", response_model=PasswordResetGenericResponse)
+def password_reset_start(payload: PasswordResetStartRequest, request: Request,
+                         background: BackgroundTasks, db: Session = Depends(get_db)):
+    try:
+        verify_recaptcha_token(payload.recaptcha_token,
+                               remote_ip=request.client.host if request.client else None,
+                               expected_action="password_reset")
+    except RecaptchaValidationError:
+        raise HTTPException(400, "No se pudo comprobar la solicitud.") from None
+    except (RecaptchaConfigurationError, RecaptchaServiceError):
+        raise HTTPException(503, "No se pudo verificar la solicitud. Inténtalo más tarde.") from None
+    background.add_task(deliver_reset, db.get_bind(), payload.email, payload.phone)
     return PasswordResetGenericResponse(ok=True, message=PASSWORD_RESET_START_MESSAGE)
 
 
 @router.post("/password-reset/verify", response_model=PasswordResetVerifyResponse)
-def password_reset_verify(
-    payload: PasswordResetVerifyRequest,
-    request: Request,
-    db: Session = Depends(get_db),
-) -> PasswordResetVerifyResponse:
+def password_reset_verify(payload: PasswordResetVerifyRequest, request: Request, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
-    normalized_email = normalize_email(payload.email)
-    user, phone_e164 = get_active_user_for_password_reset(db, payload.email, payload.phone)
-    if not user or not phone_e164:
-        logger.info(
-            "password_reset.verify.rejected identity_mismatch email=%s phone=%s ip=%s",
-            normalized_email,
-            phone_e164 or "invalid",
-            request.client.host if request.client else None,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=PASSWORD_RESET_VERIFY_ERROR_MESSAGE,
-        )
-
+    user = reset_user(db, payload.email, payload.phone)
+    if not user:
+        raise HTTPException(400, PASSWORD_RESET_VERIFY_ERROR_MESSAGE)
     try:
-        is_valid_code = check_phone_verification(phone_e164, payload.code)
-    except TwilioVerifyInvalidCodeError as exc:
-        logger.info(
-            "password_reset.verify.rejected invalid_code email=%s phone=%s ip=%s",
-            normalized_email,
-            phone_e164,
-            request.client.host if request.client else None,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=PASSWORD_RESET_VERIFY_ERROR_MESSAGE,
-        ) from exc
-    except TwilioVerifyConfigurationError as exc:
-        logger.warning(
-            "password_reset.verify.provider_error config email=%s phone=%s ip=%s detail=%s",
-            normalized_email,
-            phone_e164,
-            request.client.host if request.client else None,
-            str(exc),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=PASSWORD_RESET_VERIFY_ERROR_MESSAGE,
-        ) from exc
-    except TwilioVerifyServiceError as exc:
-        logger.warning(
-            "password_reset.verify.provider_error service email=%s phone=%s ip=%s detail=%s",
-            normalized_email,
-            phone_e164,
-            request.client.host if request.client else None,
-            str(exc),
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=PASSWORD_RESET_VERIFY_ERROR_MESSAGE,
-        ) from exc
-    except HTTPException as exc:
-        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
-            logger.warning(
-                "password_reset.verify.unexpected_401 email=%s phone=%s ip=%s",
-                normalized_email,
-                phone_e164,
-                request.client.host if request.client else None,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=PASSWORD_RESET_VERIFY_ERROR_MESSAGE,
-            ) from exc
-        raise
-
-    if not is_valid_code:
-        logger.info(
-            "password_reset.verify.rejected not_approved email=%s phone=%s ip=%s",
-            normalized_email,
-            phone_e164,
-            request.client.host if request.client else None,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=PASSWORD_RESET_VERIFY_ERROR_MESSAGE,
-        )
-
+        row = mail.consume(db, "reset", user.email, user.id, payload.code, now)
+    except HTTPException:
+        raise HTTPException(400, PASSWORD_RESET_VERIFY_ERROR_MESSAGE) from None
+    # This new token is purpose-bound, single-use and independent from old SMS tokens.
+    token = row.id + "." + generate_secret_token()
+    row.reset_digest = hash_secret_token(token)
+    row.expires_at = now + timedelta(minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES)
     invalidate_password_reset_tokens(db, user.id, now)
-
-    reset_token = generate_secret_token()
-    db.add(
-        PasswordResetToken(
-            usuario_id=user.id,
-            token_hash=hash_secret_token(reset_token),
-            phone_e164=phone_e164,
-            expires_at=now + timedelta(minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES),
-        )
-    )
     db.commit()
-
-    logger.info(
-        "password_reset.verify.approved email=%s phone=%s ip=%s",
-        normalized_email,
-        phone_e164,
-        request.client.host if request.client else None,
-    )
-
-    return PasswordResetVerifyResponse(
-        reset_token=reset_token,
-        expires_in_minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES,
-    )
+    return PasswordResetVerifyResponse(ok=True, reset_token=token,
+                                       expires_in_minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES)
 
 
 @router.post("/password-reset/complete", response_model=PasswordResetCompleteResponse)
-def password_reset_complete(
-    payload: PasswordResetCompleteRequest,
-    request: Request,
-    db: Session = Depends(get_db),
-) -> PasswordResetCompleteResponse:
+def password_reset_complete(payload: PasswordResetCompleteRequest, request: Request, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
-    token_hash = hash_secret_token(payload.reset_token)
-    reset_token = db.scalar(
-        select(PasswordResetToken).where(
-            PasswordResetToken.token_hash == token_hash,
-            PasswordResetToken.used_at.is_(None),
-        )
-    )
-    if not reset_token:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El token para restablecer la contrasena no es valido o expiro.",
-        )
-
-    expires_at = ensure_utc(reset_token.expires_at)
-    if expires_at is None or expires_at <= now:
-        reset_token.used_at = now
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El token para restablecer la contrasena no es valido o expiro.",
-        )
-
-    user = db.get(Usuario, reset_token.usuario_id)
-    if not user or not user.is_active:
-        reset_token.used_at = now
-        db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El token para restablecer la contrasena no es valido o expiro.",
-        )
-
+    failure = "La solicitud venció o ya se utilizó. Solicita otro código."
+    key = payload.reset_token.partition(".")[0]
+    if not re.fullmatch("[0-9a-f]{64}", key):
+        raise HTTPException(400, failure)
+    row = mail.lock(db, key)
+    if (not row or not row.reset_digest or ensure_utc(row.expires_at) <= now
+            or not hmac.compare_digest(row.reset_digest, hash_secret_token(payload.reset_token))):
+        raise HTTPException(400, failure)
+    user = invitations.locked(db, Usuario, Usuario.id == row.subject_id)
+    if not user or not user.is_active or mail.key_for("reset", user.email) != key:
+        raise HTTPException(400, failure)
     user.password_hash = get_password_hash(payload.new_password)
-    reset_token.used_at = now
-    db.add(
-        AuditLog(
-            empresa_id=None,
-            usuario_id=user.id,
-            action="auth.password_reset.complete",
-            entity_name="usuario",
-            entity_id=user.id,
-            ip_address=request.client.host if request.client else None,
-            metadata_json={"phone_e164": reset_token.phone_e164},
-        )
-    )
+    user.email_verified_at = user.email_verified_at or now
+    row.reset_digest = None
+    db.add(AuditLog(empresa_id=None, usuario_id=user.id, action="auth.password_reset.complete",
+                    entity_name="usuario", entity_id=user.id,
+                    ip_address=request.client.host if request.client else None,
+                    metadata_json={"verification": "email"}))
     db.commit()
-
-    return PasswordResetCompleteResponse(ok=True, message="Contrasena actualizada.")
+    return PasswordResetCompleteResponse(ok=True, message="Contraseña actualizada.")

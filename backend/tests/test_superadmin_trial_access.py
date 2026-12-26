@@ -152,16 +152,19 @@ class TrialProtectedRequestTests(unittest.TestCase):
         self.assertEqual(self.http('GET', '/inventory/warehouses', headers=[*headers,
             (b'x-empresa-id', self.other.id.encode())])[0], 403)
 
-    def test_sms_verification_generates_exactly_fifteen_days_not_from_created_at(self):
+    def test_email_verification_generates_exactly_fifteen_days_not_from_created_at(self):
         pending = PendingRegistration(empresa_nombre='Synthetic trial', nombre_completo='Synthetic owner',
             email='trial-fixture@example.com', password_hash='synthetic-fixture', plan_code='basico',
-            country_code='+52', phone_number='0000000000', phone_e164='+520000000000',
             expires_at=NOW + timedelta(minutes=5), created_at=NOW - timedelta(days=3))
         self.db.add(pending)
         self.db.commit()
-        with patch.object(auth, 'datetime') as clock, patch.object(auth, 'check_phone_verification', return_value=True):
+        self.enterContext(patch.object(auth.get_settings(), "secret_key", "qa-only-" * 6))
+        with patch.object(auth.mail, "send_email") as sent:
+            auth.mail.issue(self.db, "register", pending.email, pending.id, NOW)
+            self.db.commit()
+        with patch.object(auth, "datetime") as clock:
             clock.now.return_value = NOW
-            response = auth.register_verify(RegisterVerifyRequest(pending_id=pending.id, code='123456'),
+            response = auth.register_verify(RegisterVerifyRequest(pending_id=pending.id, code=sent.call_args.args[2]),
                                             SimpleNamespace(client=None), self.db)
         self.assertEqual(auth.ensure_utc(response.empresa.trial_ends_at), NOW + timedelta(days=15))
         self.assertEqual(response.empresa.access_status, 'trial')

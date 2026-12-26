@@ -162,8 +162,6 @@ export function AuthProvider({ children }) {
       empresa_direccion: payload.empresa_direccion,
       nombre_completo: payload.nombre_completo,
       email: payload.email,
-      country_code: payload.country_code,
-      phone_number: payload.phone_number,
       password: payload.password,
       plan_code: payload.plan_code,
       recaptcha_token: payload.recaptcha_token,
@@ -180,7 +178,7 @@ export function AuthProvider({ children }) {
     const response = await apiRequest(employee ? "/auth/employee/verify" : "/auth/register/verify", {
       method: "POST",
       body: {
-        ...(employee ? { invitation_token: payload.invitation_token } : { campaign: payload.campaign }),
+        ...(employee ? { invitation_token: payload.invitation_token, password: payload.password } : { campaign: payload.campaign }),
         pending_id: payload.pending_id,
         code: payload.code,
       },

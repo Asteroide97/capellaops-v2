@@ -25,6 +25,7 @@ class Usuario(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     country_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
     phone_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     phone_e164: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -135,3 +136,18 @@ class PasswordResetToken(UUIDPrimaryKeyMixin, Base):
     )
 
     usuario = relationship("Usuario", back_populates="password_reset_tokens")
+
+
+class EmailChallenge(Base):
+    """One active challenge per normalized email and purpose, including across workers."""
+    __tablename__ = "auth_email_challenges"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(36), nullable=False)
+    code_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reset_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    send_count: Mapped[int] = mapped_column(Integer, nullable=False)

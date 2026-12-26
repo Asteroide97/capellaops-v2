@@ -16,8 +16,6 @@ class RegisterStartRequest(BaseModel):
     empresa_direccion: str | None = Field(default=None, max_length=500)
     nombre_completo: str = Field(min_length=2, max_length=160)
     email: EmailStr
-    country_code: str = Field(min_length=2, max_length=8)
-    phone_number: str = Field(min_length=4, max_length=32)
     password: str = Field(min_length=8, max_length=128)
     plan_code: str = Field(default="basico")
     recaptcha_token: str | None = Field(default=None, max_length=4096)
@@ -35,9 +33,6 @@ class EmployeeStartRequest(BaseModel):
     invitation_token: SecretStr
     nombre_completo: str = Field(min_length=2, max_length=160, pattern=r"^\S.*\S$")
     email: EmailStr
-    country_code: str = Field(min_length=2, max_length=8)
-    phone_number: str = Field(min_length=4, max_length=32)
-    password: str = Field(min_length=8, max_length=128)
     recaptcha_token: str | None = Field(default=None, max_length=4096)
 
 
@@ -46,7 +41,7 @@ class RegisterStartResponse(BaseModel):
     message: str
     pending_id: str
     company_name: str | None = None
-    masked_phone: str
+    masked_email: str
     cooldown_seconds: int
 
 
@@ -59,6 +54,7 @@ class RegisterVerifyRequest(BaseModel):
 class EmployeeVerifyRequest(RegisterVerifyRequest):
     model_config = ConfigDict(extra="forbid")
     invitation_token: SecretStr
+    password: str = Field(min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):
@@ -68,8 +64,9 @@ class LoginRequest(BaseModel):
 
 
 class PasswordResetStartRequest(BaseModel):
+    recaptcha_token: str | None = Field(default=None, max_length=4096)
     email: EmailStr
-    phone: str = Field(min_length=8, max_length=32)
+    phone: str | None = Field(default=None, min_length=8, max_length=32)
 
 
 class PasswordResetGenericResponse(BaseModel):
@@ -79,7 +76,7 @@ class PasswordResetGenericResponse(BaseModel):
 
 class PasswordResetVerifyRequest(BaseModel):
     email: EmailStr
-    phone: str = Field(min_length=8, max_length=32)
+    phone: str | None = Field(default=None, min_length=8, max_length=32)
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 

@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 from urllib.parse import unquote_plus
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     azure_storage_container: str | None = Field(default=None, alias="AZURE_STORAGE_CONTAINER")
     azure_storage_private_container: str | None = Field(default=None, alias="AZURE_STORAGE_PRIVATE_CONTAINER")
     azure_storage_public_base_url: str | None = Field(default=None, alias="AZURE_STORAGE_PUBLIC_BASE_URL")
+    resend_api_key: SecretStr | None = Field(default=None, alias="RESEND_API_KEY")
+    resend_from: str = Field(default="Capella Ops <acceso@capellaops.com>", alias="RESEND_FROM")
     twilio_account_sid: str | None = Field(default=None, alias="TWILIO_ACCOUNT_SID")
     twilio_auth_token: str | None = Field(default=None, alias="TWILIO_AUTH_TOKEN")
     twilio_verify_service_sid: str | None = Field(default=None, alias="TWILIO_VERIFY_SERVICE_SID")

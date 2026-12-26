@@ -58,7 +58,7 @@ class Metrics(TestCase):
     def test_signup(self):
         verify = self.start(self.payload("pro"))
         verify.campaign = self.tag
-        with patch.object(auth, "datetime") as clock, patch.object(auth, "check_phone_verification", return_value=True):
+        with patch.object(auth, "datetime") as clock:
             clock.now.return_value = flow.AT + timedelta(minutes=2)
             auth.register_verify(verify, flow.REQUEST, self.db)
         row = self.db.scalar(select(AuditLog).where(AuditLog.action=="auth.register.verify"))
