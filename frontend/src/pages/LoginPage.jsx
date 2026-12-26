@@ -45,10 +45,19 @@ function getResetErrorMessage(step, error) {
 
 
 export default function LoginPage() {
+  const entry = entryFlow(useLocation().hash);
+  const [loginSuccess, setLoginSuccess] = useState("");
+
+  // Reusing an open login tab can change only the hash. Reset private form
+  // state on each flow change, keeping the password reset confirmation.
+  return (
+    <AccessForm key={entry} entry={entry} loginSuccess={loginSuccess} setLoginSuccess={setLoginSuccess} />
+  );
+}
+
+function AccessForm({ entry, loginSuccess, setLoginSuccess }) {
   const navigate = useNavigate();
   const { login } = useAuth();
-  const location = useLocation();
-  const entry = entryFlow(location.hash);
   const [view, setView] = useState(entry);
   const clock = useVerificationTime();
   const resetLock = useRef(false);
@@ -62,7 +71,6 @@ export default function LoginPage() {
   const [resetToken, setResetToken] = useState("");
   const [companies, setCompanies] = useState([]);
   const [loginError, setLoginError] = useState("");
-  const [loginSuccess, setLoginSuccess] = useState("");
   const [resetError, setResetError] = useState("");
   const [resetNotice, setResetNotice] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
