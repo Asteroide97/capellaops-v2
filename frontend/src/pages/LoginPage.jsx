@@ -1,6 +1,8 @@
 import { getRecaptchaToken } from "../lib/recaptcha";
-import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useMemo, useRef, useState } from "react";
+import { VerificationTime, useVerificationTime } from "../components/VerificationTime";
+import { entryFlow } from "../lib/verification";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import {
   completePasswordReset,
@@ -11,7 +13,7 @@ import EmployeeSignup from "../components/EmployeeSignup";
 import { useAuth } from "../auth/AuthContext";
 
 
-const RESET_START_MESSAGE = "Si los datos coinciden, enviaremos un codigo de verificacion.";
+const RESET_START_MESSAGE = "Si los datos coinciden, enviaremos un código de verificación.";
 
 
 function buildInitialResetForm(email = "") {
@@ -31,28 +33,32 @@ function getResetErrorMessage(step, error) {
   }
 
   if (step === 2) {
-    return "No se pudo validar el codigo. Revisa los datos e intentalo de nuevo.";
+    return "No pudimos verificar el código. Revisa los datos y usa el último correo o solicita un código nuevo.";
   }
 
   if (error?.status === 400) {
-    return "No se pudo actualizar la contrasena. Solicita un nuevo codigo e intentalo de nuevo.";
+    return "No se pudo actualizar la contraseña. Solicita un código nuevo e inténtalo otra vez.";
   }
 
-  return "No se pudo actualizar la contrasena en este momento. Intenta nuevamente.";
+  return "No se pudo actualizar la contraseña en este momento. Intenta nuevamente.";
 }
 
 
 export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
-  const [view, setView] = useState("login");
+  const location = useLocation();
+  const entry = entryFlow(location.hash);
+  const [view, setView] = useState(entry);
+  const clock = useVerificationTime();
+  const resetLock = useRef(false);
   const [form, setForm] = useState({
     email: "",
     password: "",
     empresa_id: "",
   });
   const [resetForm, setResetForm] = useState(buildInitialResetForm());
-  const [resetStep, setResetStep] = useState(1);
+  const [resetStep, setResetStep] = useState(entry === "reset" ? 2 : 1);
   const [resetToken, setResetToken] = useState("");
   const [companies, setCompanies] = useState([]);
   const [loginError, setLoginError] = useState("");
@@ -65,8 +71,8 @@ export default function LoginPage() {
   const resetSteps = useMemo(
     () => [
       { id: 1, label: "Datos" },
-      { id: 2, label: "Codigo" },
-      { id: 3, label: "Nueva contrasena" },
+      { id: 2, label: "Código" },
+      { id: 3, label: "Nueva contraseña" },
     ],
     [],
   );
@@ -113,6 +119,8 @@ export default function LoginPage() {
   }
 
   function returnToLogin(message = "") {
+    if (entry !== "login") navigate("/login", { replace: true });
+    clock.clear();
     setView("login");
     setResetStep(1);
     setResetToken("");
@@ -127,13 +135,15 @@ export default function LoginPage() {
     setLoginSuccess(message);
   }
 
-  async function handleResetSubmit(event) {
+  async function handleResetSubmit(event, resend = false) {
     event.preventDefault();
+    if (resetLock.current || (resend && clock.cooldown > 0)) return;
+    resetLock.current = true;
     setResetLoading(true);
     setResetError("");
 
     try {
-      if (resetStep === 1) {
+      if (resetStep === 1 || resend) {
         const cleanPhone = resetForm.phoneDigits.trim();
         const recaptcha = await getRecaptchaToken("password_reset");
         const response = await startPasswordReset({
@@ -147,6 +157,7 @@ export default function LoginPage() {
           phoneDigits: cleanPhone,
           code: "",
         }));
+        clock.start(response);
         setResetNotice(response.message || RESET_START_MESSAGE);
         setResetStep(2);
         return;
@@ -158,19 +169,20 @@ export default function LoginPage() {
           phone: resetForm.phoneDigits,
           code: resetForm.code.trim(),
         });
+        clock.clear();
         setResetToken(response.reset_token);
-        setResetNotice("Código validado. Ahora captura tu nueva contrasena.");
+        setResetNotice("Código validado. Ahora captura tu nueva contraseña.");
         setResetStep(3);
         return;
       }
 
       if (resetForm.newPassword.length < 8) {
-        setResetError("La nueva contrasena debe tener al menos 8 caracteres.");
+        setResetError("La nueva contraseña debe tener al menos 8 caracteres.");
         return;
       }
 
       if (resetForm.newPassword !== resetForm.confirmPassword) {
-        setResetError("La confirmacion de la contrasena no coincide.");
+        setResetError("La confirmacion de la contraseña no coincide.");
         return;
       }
 
@@ -179,10 +191,11 @@ export default function LoginPage() {
         new_password: resetForm.newPassword,
       });
       setResetForm(buildInitialResetForm(resetForm.email.trim()));
-      returnToLogin("Contrasena actualizada. Ya puedes iniciar sesion.");
+      returnToLogin("Contraseña actualizada. Ya puedes iniciar sesión.");
     } catch (submitError) {
       setResetError(getResetErrorMessage(resetStep, submitError));
     } finally {
+      resetLock.current = false;
       setResetLoading(false);
     }
   }
@@ -196,7 +209,7 @@ export default function LoginPage() {
 
   function renderStepIndicator() {
     return (
-      <div className="auth-step-list" aria-label="Pasos para recuperar la contrasena">
+      <div className="auth-step-list" aria-label="Pasos para recuperar la contraseña">
         {resetSteps.map((step) => {
           const statusClass =
             step.id === resetStep ? "is-active" : step.id < resetStep ? "is-complete" : "";
@@ -214,18 +227,18 @@ export default function LoginPage() {
     <div className="auth-shell">
       <section className="auth-hero">
         <p className="eyebrow">Capella Ops V2</p>
-        <h1>Controla tu operacion en un solo lugar</h1>
-        <p>Accede a tus modulos de operacion, ventas, inventario y proyectos desde una sola plataforma.</p>
+        <h1>Controla tu operación en un solo lugar</h1>
+        <p>Accede a tus módulos de operación, ventas, inventario y proyectos desde una sola plataforma.</p>
       </section>
 
       {view === "employee" ? (
-        <EmployeeSignup onBack={() => returnToLogin()} />
+        <EmployeeSignup resume={entry === "employee"} onBack={() => returnToLogin()} />
       ) : view === "login" ? (
         <form className="auth-card" onSubmit={handleSubmit}>
           <div className="auth-card-header">
             <div>
-              <h2>Iniciar sesion</h2>
-              <p>Ingresa con tu correo y contrasena.</p>
+              <h2>Iniciar sesión</h2>
+              <p>Ingresa con tu correo y contraseña.</p>
             </div>
           </div>
 
@@ -243,7 +256,7 @@ export default function LoginPage() {
           </label>
 
           <label>
-            Contrasena
+            Contraseña
             <input
               autoComplete="current-password"
               minLength={8}
@@ -267,7 +280,7 @@ export default function LoginPage() {
 
           <div className="auth-inline-actions">
             <button className="link-button auth-inline-link" onClick={openResetFlow} type="button">
-              Olvide mi contrasena
+              Olvidé mi contraseña
             </button>
           </div>
 
@@ -290,8 +303,8 @@ export default function LoginPage() {
         <form className="auth-card" onSubmit={handleResetSubmit}>
           <div className="auth-card-header">
             <div>
-              <h2>Recuperar contrasena</h2>
-              <p>Te ayudaremos a verificar tu identidad por correo y definir una nueva contrasena.</p>
+              <h2>Recuperar contraseña</h2>
+              <p>Te ayudaremos a verificar tu identidad por correo y definir una nueva contraseña.</p>
             </div>
             {renderStepIndicator()}
           </div>
@@ -301,10 +314,10 @@ export default function LoginPage() {
             <span>Por seguridad, este flujo no confirma si el correo o el teléfono pertenecen a una cuenta.</span>
           </div>
 
-          {resetStep === 1 ? (
+          {resetStep === 1 || (resetStep === 2 && clock.expires === null) ? (
             <div className="auth-form-section">
               <div className="auth-form-section-header">
-                <h3>Datos de acceso</h3>
+                <h3>{resetStep === 2 ? "Continuar con el código recibido" : "Datos de acceso"}</h3>
                 <p>Escribe tu correo. Si antes verificaste tu cuenta por celular, agrega también el número registrado.</p>
               </div>
 
@@ -338,16 +351,14 @@ export default function LoginPage() {
                 <p>Escribe el código recibido en tu correo. Revisa también la carpeta de spam.</p>
               </div>
 
-              <div className="auth-reset-summary">
-                <span>
-                  <strong>Correo:</strong> {resetForm.email}
-                </span>
-              </div>
-
+              {clock.expires !== null && <p>Correo de recuperación · {resetForm.email}</p>}
+              <VerificationTime clock={clock} />
               <label>
-                Codigo
+                Código de seis dígitos
                 <input
                   autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  minLength={6}
                   inputMode="numeric"
                   maxLength={6}
                   onChange={(event) => updateResetField("code", event.target.value.replace(/\D/g, ""))}
@@ -363,12 +374,12 @@ export default function LoginPage() {
           {resetStep === 3 ? (
             <div className="auth-form-section">
               <div className="auth-form-section-header">
-                <h3>Nueva contrasena</h3>
-                <p>Define una nueva contrasena para tu cuenta.</p>
+                <h3>Nueva contraseña</h3>
+                <p>Define una nueva contraseña para tu cuenta.</p>
               </div>
 
               <label>
-                Nueva contrasena
+                Nueva contraseña
                 <input
                   autoComplete="new-password"
                   minLength={8}
@@ -380,7 +391,7 @@ export default function LoginPage() {
               </label>
 
               <label>
-                Confirmar nueva contrasena
+                Confirmar nueva contraseña
                 <input
                   autoComplete="new-password"
                   minLength={8}
@@ -397,23 +408,31 @@ export default function LoginPage() {
           {resetError ? <p className="form-error">{resetError}</p> : null}
 
           <div className="auth-inline-actions">
-            <button className="ghost-button" onClick={() => returnToLogin()} type="button">
-              Volver a iniciar sesion
+            <button className="ghost-button" disabled={resetLoading} onClick={() => returnToLogin()} type="button">
+              Volver a iniciar sesión
             </button>
 
-            {resetStep > 1 && resetStep < 3 ? (
+            {resetStep === 2 && clock.expires !== null && (
+              <button type="button" className="ghost-button" disabled={resetLoading || clock.cooldown > 0}
+                onClick={event => handleResetSubmit(event, true)}>
+                {clock.cooldown > 0 ? `Reenviar código en ${clock.cooldown}s` : "Reenviar código"}
+              </button>
+            )}
+            {resetStep > 1 ? (
               <button
                 className="ghost-button"
+                disabled={resetLoading}
                 onClick={() => {
-                  setResetStep(resetStep - 1);
+                  setResetStep(1);
+                  clock.clear();
+                  setResetForm(buildInitialResetForm(resetForm.email));
                   setResetError("");
                   setResetNotice("");
                   setResetToken("");
-                  updateResetField("code", "");
                 }}
                 type="button"
               >
-                Cambiar datos
+                {resetStep === 2 && clock.expires !== null ? "Cambiar datos" : "Solicitar un nuevo código"}
               </button>
             ) : null}
 
@@ -424,7 +443,7 @@ export default function LoginPage() {
                   ? "Enviar código"
                   : resetStep === 2
                     ? "Verificar código"
-                    : "Actualizar contrasena"}
+                    : "Actualizar contraseña"}
             </button>
           </div>
         </form>

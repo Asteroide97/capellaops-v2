@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { VerificationTime, useVerificationTime } from "../components/VerificationTime";
 import commercial from "../commercial.json";
 import { registrationPlans } from "../lib/registrationPlans";
 import { useAuth } from "../auth/AuthContext";
@@ -142,8 +143,8 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [loading, setLoading] = useState(false);
-  const [cooldownUntil, setCooldownUntil] = useState(null);
-  const [secondsLeft, setSecondsLeft] = useState(0);
+  const clock = useVerificationTime();
+  const secondsLeft = clock.cooldown;
 
   const recaptchaEnabled = useMemo(() => isRecaptchaEnabled(), []);
   const recaptchaConfigured = useMemo(() => hasRecaptchaSiteKey(), []);
@@ -157,23 +158,6 @@ export default function RegisterPage() {
       normalizeRequiredText(form.empresa_email_contacto) ||
       normalizeRequiredText(form.empresa_direccion),
   );
-
-  useEffect(() => {
-    if (!cooldownUntil) {
-      setSecondsLeft(0);
-      return undefined;
-    }
-
-    const timer = window.setInterval(() => {
-      const nextSeconds = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
-      setSecondsLeft(nextSeconds);
-      if (nextSeconds === 0) {
-        window.clearInterval(timer);
-      }
-    }, 250);
-
-    return () => window.clearInterval(timer);
-  }, [cooldownUntil]);
 
   useEffect(() => {
     if (hasCompanyOptionalValues) {
@@ -320,7 +304,7 @@ export default function RegisterPage() {
       });
       setCurrentStep(STEP_VERIFY);
       setMessage(response.message);
-      setCooldownUntil(Date.now() + response.cooldown_seconds * 1000);
+      clock.start(response);
     } catch (submitError) {
       if (import.meta.env.DEV) {
         console.warn("[register] register_start_failed", submitError);
@@ -425,6 +409,7 @@ export default function RegisterPage() {
   }
 
   async function handleResendCode() {
+    if (loading || secondsLeft > 0) return;
     await submitRegisterStart();
   }
 
@@ -774,9 +759,11 @@ export default function RegisterPage() {
             <span>Al confirmar este código se creará la empresa con el plan {planOptions.find((plan) => plan.value === form.plan_code)?.label} y comenzará la prueba de {commercial.trialDays} días.</span>
           </div>
 
+          <VerificationTime clock={clock} />
           <label>
             Código de verificación
             <input
+              autoComplete="one-time-code"
               inputMode="numeric"
               maxLength={6}
               minLength={6}

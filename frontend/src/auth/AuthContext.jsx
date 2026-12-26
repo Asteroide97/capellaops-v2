@@ -189,7 +189,7 @@ export function AuthProvider({ children }) {
       method: "POST",
       body: {
         ...(employee ? { invitation_token: payload.invitation_token, password: payload.password } : { campaign: payload.campaign }),
-        pending_id: payload.pending_id,
+        ...(employee && payload.email ? { email: payload.email } : { pending_id: payload.pending_id }),
         code: payload.code,
       },
     });

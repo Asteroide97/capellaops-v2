@@ -1,4 +1,5 @@
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { entryFlow } from "./lib/verification";
 
 import { useAuth } from "./auth/AuthContext";
 import AppLayout from "./components/AppLayout";
@@ -68,10 +69,20 @@ function ProtectedRoute() {
 
 
 function PublicOnlyRoute({ children }) {
+  const location = useLocation();
+  const flow = entryFlow(location.hash);
   const { token, ready } = useAuth();
 
   if (!ready) {
     return <div className="screen-center">Cargando...</div>;
+  }
+
+  if (token && location.pathname === "/login" && flow !== "login") {
+    return <main className="screen-center"><section className="auth-card">
+      <h2>Ya hay una sesión abierta</h2>
+      <p>Para usar tu código, regresa a la pestaña donde lo solicitaste o abre el enlace del correo en una ventana privada.</p>
+      <Link to="/">Volver a mi cuenta</Link>
+    </section></main>;
   }
 
   if (token) {

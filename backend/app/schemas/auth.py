@@ -1,4 +1,4 @@
-from pydantic import ConfigDict, SecretStr, BaseModel, EmailStr, Field, field_validator
+from pydantic import ConfigDict, SecretStr, BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.schemas.common import EmpresaSummary, MembershipSummary, UserSummary
 
@@ -43,6 +43,7 @@ class RegisterStartResponse(BaseModel):
     company_name: str | None = None
     masked_email: str
     cooldown_seconds: int
+    expires_in_seconds: int
 
 
 class RegisterVerifyRequest(BaseModel):
@@ -53,8 +54,16 @@ class RegisterVerifyRequest(BaseModel):
 
 class EmployeeVerifyRequest(RegisterVerifyRequest):
     model_config = ConfigDict(extra="forbid")
+    pending_id: str | None = Field(default=None, min_length=1, max_length=64)
+    email: EmailStr | None = None
     invitation_token: SecretStr
     password: str = Field(min_length=8, max_length=128)
+
+    @model_validator(mode="after")
+    def require_one_reference(self):
+        if (self.pending_id is None) == (self.email is None):
+            raise ValueError("Indica una sola referencia de la solicitud.")
+        return self
 
 
 class LoginRequest(BaseModel):
@@ -72,6 +81,8 @@ class PasswordResetStartRequest(BaseModel):
 class PasswordResetGenericResponse(BaseModel):
     ok: bool
     message: str
+    cooldown_seconds: int
+    expires_in_seconds: int
 
 
 class PasswordResetVerifyRequest(BaseModel):

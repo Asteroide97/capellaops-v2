@@ -53,7 +53,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 PASSWORD_RESET_TOKEN_TTL_MINUTES = 15
 PASSWORD_RESET_START_MESSAGE = "Si los datos coinciden, recibirás un código por correo."
-PASSWORD_RESET_VERIFY_ERROR_MESSAGE = "No se pudo validar el codigo. Revisa los datos e intentalo de nuevo."
+PASSWORD_RESET_VERIFY_ERROR_MESSAGE = "No se pudo verificar el código. Revisa los datos y el último correo."
 
 
 def slugify(value: str) -> str:
@@ -179,7 +179,6 @@ def _start_registration(payload, request, db):
     employee = isinstance(payload, EmployeeStartRequest)
     plan_code = None if employee else ensure_valid_plan_code(payload.plan_code)
     email = normalize_email(payload.email)
-    now = datetime.now(timezone.utc)
 
     try:
         verify_recaptcha_token(
@@ -232,6 +231,7 @@ def _start_registration(payload, request, db):
     pending.plan_code = plan_code
     pending.status = "pending"
     pending.attempts = 0
+    now = datetime.now(timezone.utc)
     pending.last_sent_at = now
     pending.invitation_digest = digest
     pending.expires_at = now + timedelta(minutes=settings.pending_registration_ttl_minutes)
@@ -242,7 +242,8 @@ def _start_registration(payload, request, db):
         result = RegisterStartResponse(
             ok=True, message="Te enviamos un código por correo.", pending_id=pending.id,
             company_name=company_name if employee else None, masked_email=mail.mask(email),
-            cooldown_seconds=max(60, settings.pending_registration_resend_cooldown_seconds),
+            cooldown_seconds=mail.resend_seconds(),
+            expires_in_seconds=max(0, int((ensure_utc(challenge.expires_at) - datetime.now(timezone.utc)).total_seconds())),
         )
         db.commit()
         return result
@@ -277,7 +278,18 @@ def _verify_registration(payload, request, db):
     now = datetime.now(timezone.utc)
     employee = isinstance(payload, EmployeeVerifyRequest)
     reserve_sqlite_writer(db)
-    pending = invitations.locked(db, PendingRegistration, PendingRegistration.id == payload.pending_id)
+    # A fresh tab has no pending ID. Require both the original invitation and the
+    # matching destination, then run exactly the same OTP and membership checks.
+    if employee and payload.pending_id is None:
+        pending = invitations.locked(
+            db, PendingRegistration,
+            PendingRegistration.email == normalize_email(payload.email),
+            PendingRegistration.invitation_digest == invitations.code_digest(payload.invitation_token),
+        )
+        if pending is None:
+            raise HTTPException(400, invitations.INVALID)
+    else:
+        pending = invitations.locked(db, PendingRegistration, PendingRegistration.id == payload.pending_id)
     if pending and employee != (pending.invitation_digest is not None):
         raise HTTPException(400, invitations.INVALID)
     if employee and pending:
@@ -287,7 +299,7 @@ def _verify_registration(payload, request, db):
     if not pending:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No hay un registro pendiente para verificar.",
+            detail="La solicitud ya no está disponible. Usa la pestaña del último envío o solicita un código nuevo.",
         )
 
     if pending.status != "pending":
@@ -302,7 +314,7 @@ def _verify_registration(payload, request, db):
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El codigo expiro. Solicita uno nuevo.",
+            detail="El código expiró. Solicita uno nuevo y usa el último correo.",
         )
 
     if pending.attempts >= settings.pending_registration_max_attempts:
@@ -310,7 +322,7 @@ def _verify_registration(payload, request, db):
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Demasiados intentos. Solicita un nuevo codigo.",
+            detail="Demasiados intentos. Solicita un nuevo código.",
         )
 
     if db.scalar(select(Usuario.id).where(Usuario.email == pending.email)):
@@ -500,7 +512,10 @@ def password_reset_start(payload: PasswordResetStartRequest, request: Request,
     except (RecaptchaConfigurationError, RecaptchaServiceError):
         raise HTTPException(503, "No se pudo verificar la solicitud. Inténtalo más tarde.") from None
     background.add_task(deliver_reset, db.get_bind(), payload.email, payload.phone)
-    return PasswordResetGenericResponse(ok=True, message=PASSWORD_RESET_START_MESSAGE)
+    return PasswordResetGenericResponse(
+        ok=True, message=PASSWORD_RESET_START_MESSAGE, cooldown_seconds=mail.resend_seconds(),
+        expires_in_seconds=mail.lifetime_minutes() * 60,
+    )
 
 
 @router.post("/password-reset/verify", response_model=PasswordResetVerifyResponse)

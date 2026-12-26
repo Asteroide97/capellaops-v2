@@ -1,6 +1,7 @@
 """Transactional email for account verification. No credentials or codes in logs."""
 from datetime import timedelta, timezone
 from hashlib import sha256
+from html import escape
 from http.client import HTTPSConnection
 import hmac
 import json
@@ -28,21 +29,61 @@ def mask(email):
     return f"{local[:1]}***@{domain}"
 
 
+def lifetime_minutes():
+    return max(1, min(10, get_settings().pending_registration_ttl_minutes))
+
+
+def resend_seconds():
+    return max(60, get_settings().pending_registration_resend_cooldown_seconds)
+
+
+def verification_message(purpose, code, minutes):
+    # Navigation only. A mail scanner or a GET must never consume or issue a challenge.
+    action, instruction, link = {
+        "employee": (
+            "aceptar tu invitación",
+            "Vuelve a la pestaña donde solicitaste el código. Si la cerraste, usa el enlace "
+            "y ten a mano la clave de invitación que te dio tu administrador.",
+            "https://app.capellaops.com/login#invitacion",
+        ),
+        "register": (
+            "activar tu empresa",
+            "Vuelve a la pestaña de registro y escribe el código en «Verifica tu correo». "
+            "Si cerraste el registro, inicia uno nuevo y usa solo el nuevo código.",
+            None,
+        ),
+        "reset": (
+            "restablecer tu contraseña",
+            "Vuelve a la pantalla de recuperación. Si la cerraste, usa el enlace y escribe "
+            "tu correo y el código que aparece arriba.",
+            "https://app.capellaops.com/login#recuperacion",
+        ),
+    }[purpose]
+    duration = "1 minuto" if minutes == 1 else f"{minutes} minutos"
+    expiry = f"Vence en {duration} desde su emisión. Solo sirve el último código solicitado."
+    safety = "No compartas este código. Si no hiciste la solicitud, ignora el mensaje."
+    title = f"Código para {action}"
+    text_link = f"\n\nContinuar en Capella Ops\n{link}" if link else ""
+    button = (f'<p><a href="{link}" style="color:#12614d;font-weight:600">Continuar en Capella Ops</a></p>'
+              if link else "")
+    return {
+        "subject": f"Capella Ops · {title}",
+        "text": f"{title} en Capella Ops\n\n{code}\n\n{expiry}\n\n{instruction}{text_link}\n\n{safety}",
+        "html": (
+            '<div lang="es" style="font-family:Arial,sans-serif;max-width:500px;color:#152622;line-height:1.5">'
+            f'<strong style="color:#12614d">Capella Ops</strong><h2>{title}</h2>'
+            f'<p style="font-size:30px;font-weight:bold;letter-spacing:4px">{escape(code)}</p>'
+            f'<p>{expiry}</p><p>{instruction}</p>{button}<p style="color:#52615d">{safety}</p></div>'
+        ),
+    }
+
+
 def send_email(email, purpose, code, nonce, minutes):
     settings = get_settings()
     key = settings.resend_api_key
     if not key or not key.get_secret_value().strip():
         raise DeliveryError()
-    action = {"employee": "aceptar tu invitación", "register": "activar tu empresa",
-              "reset": "restablecer tu contraseña"}[purpose]
-    message = {
-        "from": settings.resend_from,
-        "to": [email],
-        "subject": f"Capella Ops · Código para {action}",
-        "text": (f"Tu código para {action} en Capella Ops es {code}.\n\n"
-                 f"Vence en {minutes} minutos. Úsalo únicamente en app.capellaops.com.\n"
-                 "No lo compartas con nadie. Si no solicitaste este código, ignora el mensaje."),
-    }
+    message = {"from": settings.resend_from, "to": [email], **verification_message(purpose, code, minutes)}
     conn = HTTPSConnection("api.resend.com", timeout=8)
     try:
         conn.request("POST", "/emails", body=json.dumps(message).encode(), headers={
@@ -79,20 +120,19 @@ def digest(row, code):
 
 
 def issue(db, purpose, email, subject_id, now):
-    settings = get_settings()
     key = key_for(purpose, email)
     row = lock(db, key)
     if row is None:
         row = EmailChallenge(id=key, window_start=now, send_count=0)
         db.add(row)
     else:
-        if now < utc(row.sent_at) + timedelta(seconds=max(60, settings.pending_registration_resend_cooldown_seconds)):
+        if now < utc(row.sent_at) + timedelta(seconds=resend_seconds()):
             raise HTTPException(429, "Espera un minuto antes de pedir otro código.")
         if now >= utc(row.window_start) + timedelta(hours=1):
             row.window_start, row.send_count = now, 0
         if row.send_count >= 5:
             raise HTTPException(429, "Alcanzaste el límite de envíos. Inténtalo más tarde.")
-    minutes = max(1, min(10, settings.pending_registration_ttl_minutes))
+    minutes = lifetime_minutes()
     row.send_count += 1
     row.sent_at, row.expires_at = now, now + timedelta(minutes=minutes)
     row.subject_id, row.nonce = subject_id, str(uuid4())
@@ -121,6 +161,8 @@ def consume(db, purpose, email, subject_id, code, now, pending=None):
             if pending is not None:
                 pending.status = "expired"
         db.commit()
-        raise HTTPException(429 if exhausted else 400, error)
+        if exhausted:
+            raise HTTPException(429, "Alcanzaste el límite de intentos. Solicita un código nuevo.")
+        raise HTTPException(400, error)
     row.code_digest = None
     return row
