@@ -4130,7 +4130,8 @@ def create_simple_project_progress(
         pm_context,
         "No tienes permiso para actualizar el avance operativo de este trabajo.",
     )
-    project = get_project_for_company(db, pm_context.empresa_id, project_id)
+    project = scoped_project_for_write(db, pm_context, project_id)
+    require_open_project(project)
     comment_text = normalize_required_text(comentario, "Comentario")
     progress = project_progress(db, project)
 
@@ -4334,6 +4335,8 @@ def create_project(
         created_by=pm_context.user.id,
         updated_by=pm_context.user.id,
     )
+    if project.estatus == "completado" and project.porcentaje_avance != 100:
+        raise HTTPException(409, "Para completar el proyecto se requiere un avance del 100%.")
     db.add(project)
     db.flush()
     db.add(
@@ -4350,16 +4353,35 @@ def create_project(
     return serialize_project(db, project)
 
 
-def scoped_project_for_write(db: Session, context: PMContext, project_id: str) -> PMProyecto:
-    if context.membership_role != "gerente_proyectos":
-        return get_project_for_company(db, context.empresa_id, project_id)
+def lock_project(db: Session, company_id: str, project_id: str, manager_id: str | None = None) -> PMProyecto:
+    # SQLite ignores FOR UPDATE. Reserve its writer before checking the current state.
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
     statement = select(PMProyecto).where(
-        PMProyecto.id == project_id, PMProyecto.empresa_id == context.empresa_id,
-        PMProyecto.responsable_user_id == context.user.id, PMProyecto.activo == True,
-    ).with_hint(PMProyecto, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql").with_for_update()
+        PMProyecto.empresa_id == company_id, PMProyecto.id == project_id,
+    ).with_hint(PMProyecto, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql").with_for_update()
+    if manager_id is not None:
+        statement = statement.where(PMProyecto.responsable_user_id == manager_id, PMProyecto.activo == True)
+    # Quote conversion links the CRM customer in this same transaction, with autoflush off.
+    db.flush()
     project = db.scalar(statement.execution_options(populate_existing=True))
     if project is None:
         raise HTTPException(404, "Proyecto no disponible.")
+    return project
+
+
+def require_open_project(project: PMProyecto) -> None:
+    ensure_project_is_operable(project)
+    if project.estatus == "completado":
+        raise HTTPException(409, "El proyecto está completado. Reábrelo para registrar cambios.")
+
+
+def scoped_project_for_write(db: Session, context: PMContext, project_id: str) -> PMProyecto:
+    if context.membership_role != "gerente_proyectos":
+        return lock_project(db, context.empresa_id, project_id)
+    project = lock_project(db, context.empresa_id, project_id, context.user.id)
     ensure_project_is_operable(project)
     return project
 
@@ -4399,6 +4421,7 @@ def update_project(
         project.descripcion = normalize_optional_text(descripcion)
     if tipo_proyecto is not None:
         project.tipo_proyecto = normalize_optional_text(tipo_proyecto)
+    was_completed = project.estatus == "completado"
     if estatus is not None:
         project.estatus = normalize_project_status(estatus)
         if project.estatus == "completado" and not project.fecha_fin_real:
@@ -4417,6 +4440,12 @@ def update_project(
             project.porcentaje_avance = quantize_percentage(decimal_or_zero(porcentaje_avance))
         elif quantize_percentage(porcentaje_avance) != progress.value:
             raise HTTPException(status_code=409, detail="El avance se calcula desde las tareas. Actualiza el proyecto.")
+    if project.estatus == "completado":
+        progress = project_progress(db, project)
+        if progress.value != 100 or progress.completed != progress.count:
+            raise HTTPException(409, "Completa todas las tareas activas o alcanza el 100% de avance manual antes de cerrar.")
+    elif was_completed:
+        project.fecha_fin_real = None
     if responsable_user_id is not None:
         responsable = get_company_member_by_user_id(db, pm_context.empresa_id, responsable_user_id)
         project.responsable_user_id = responsable.id if responsable else None
@@ -6392,7 +6421,7 @@ def create_task(
     ensure_pm_tasks_enabled(pm_context)
     ensure_pm_project_edit_access(pm_context)
     project = scoped_project_for_write(db, pm_context, project_id)
-    ensure_project_is_operable(project)
+    require_open_project(project)
     assigned_user = get_company_member_by_user_id(db, pm_context.empresa_id, asignado_user_id)
     normalized_status = normalize_task_status(estatus)
     completed_date = fecha_completada
@@ -6471,7 +6500,7 @@ def update_task(
     project = scoped_project_for_write(db, pm_context, task.proyecto_id)
     if pm_context.membership_role == "gerente_proyectos" and not task.activo:
         raise HTTPException(404, "Tarea no disponible.")
-    ensure_project_is_operable(project)
+    require_open_project(project)
     if titulo is not None:
         task.titulo = normalize_required_text(titulo, "Titulo")
     if descripcion is not None:
@@ -6551,8 +6580,8 @@ def deactivate_task(
     ensure_pm_tasks_enabled(pm_context)
     ensure_pm_project_edit_access(pm_context)
     task = get_task_for_company(db, pm_context.empresa_id, task_id)
-    project = get_project_for_company(db, pm_context.empresa_id, task.proyecto_id)
-    ensure_project_is_operable(project)
+    project = scoped_project_for_write(db, pm_context, task.proyecto_id)
+    require_open_project(project)
     task.activo = False
     task.updated_by = pm_context.user.id
     db.flush()
@@ -8361,6 +8390,30 @@ def list_project_time_entries(
     )
 
 
+def check_time_duplicate(db: Session, entry: PMTimeEntry) -> None:
+    if entry.activo is False:
+        return
+    # Different work on the same day can be distinguished by task or description.
+    query = select(PMTimeEntry).where(
+        PMTimeEntry.empresa_id == entry.empresa_id,
+        PMTimeEntry.proyecto_id == entry.proyecto_id,
+        PMTimeEntry.activo == True,
+        PMTimeEntry.fecha == entry.fecha,
+        PMTimeEntry.usuario_id == entry.usuario_id,
+        PMTimeEntry.tarea_id == entry.tarea_id,
+        PMTimeEntry.horas == entry.horas,
+    )
+    if entry.id:
+        query = query.where(PMTimeEntry.id != entry.id)
+    def identity(item):
+        name = item.usuario_id or item.usuario_email_snapshot or item.usuario_nombre_snapshot or ""
+        return name.casefold(), " ".join((item.descripcion or "").casefold().split())
+
+    with db.no_autoflush:
+        if any(identity(item) == identity(entry) for item in db.scalars(query)):
+            raise HTTPException(409, "Ya existe un registro idéntico. Si corresponde a otro trabajo, detállalo en la descripción.")
+
+
 def create_project_time_entry(
     db: Session,
     pm_context: PMContext,
@@ -8377,7 +8430,8 @@ def create_project_time_entry(
     ip_address: str | None,
 ) -> PMTimeEntryOut:
     ensure_pm_time_enabled(pm_context)
-    project = get_project_for_company(db, pm_context.empresa_id, project_id)
+    project = scoped_project_for_write(db, pm_context, project_id)
+    require_open_project(project)
     task = resolve_project_task(db, pm_context.empresa_id, project.id, tarea_id)
     resolved_user, resolved_email, resolved_name = resolve_time_entry_user(
         db,
@@ -8418,6 +8472,7 @@ def create_project_time_entry(
         created_by=pm_context.user.id,
         updated_by=pm_context.user.id,
     )
+    check_time_duplicate(db, entry)
     db.add(entry)
     db.flush()
     refresh_project_labor_costs(db, empresa_id=pm_context.empresa_id, project_id=project.id)
@@ -8453,8 +8508,10 @@ def update_project_time_entry(
 ) -> PMTimeEntryOut:
     ensure_pm_time_enabled(pm_context)
     entry = get_time_entry_for_company(db, pm_context.empresa_id, time_entry_id)
+    project = scoped_project_for_write(db, pm_context, entry.proyecto_id)
+    require_open_project(project)
+    db.refresh(entry)
     ensure_can_manage_time_entry(pm_context, entry)
-    project = get_project_for_company(db, pm_context.empresa_id, entry.proyecto_id)
     next_task = resolve_project_task(db, pm_context.empresa_id, project.id, tarea_id if tarea_id is not None else entry.tarea_id)
     next_date = fecha or entry.fecha
     next_hours = decimal_or_zero(horas if horas is not None else entry.horas)
@@ -8468,14 +8525,21 @@ def update_project_time_entry(
         name=usuario_nombre_snapshot if usuario_nombre_snapshot is not None else entry.usuario_nombre_snapshot,
         fallback_user=None,
     )
-    rate_value, rate_source, resolved_currency = resolve_hourly_rate(
-        db,
-        empresa_id=pm_context.empresa_id,
-        project_id=project.id,
-        user_id=resolved_user.id if resolved_user else None,
-        user_email=resolved_email,
-        entry_date=next_date,
-    )
+    next_user_id = resolved_user.id if resolved_user else None
+    if next_date == entry.fecha and next_user_id == entry.usuario_id and (
+        next_user_id or (resolved_email, resolved_name) == (entry.usuario_email_snapshot, entry.usuario_nombre_snapshot)
+    ):
+        rate_value = decimal_or_zero(entry.costo_hora_aplicado_snapshot)
+        rate_source, resolved_currency = entry.fuente_tarifa, entry.moneda
+    else:
+        rate_value, rate_source, resolved_currency = resolve_hourly_rate(
+            db,
+            empresa_id=pm_context.empresa_id,
+            project_id=project.id,
+            user_id=resolved_user.id if resolved_user else None,
+            user_email=resolved_email,
+            entry_date=next_date,
+        )
     entry.tarea_id = next_task.id if next_task else None
     entry.usuario_id = resolved_user.id if resolved_user else None
     entry.usuario_email_snapshot = resolved_email
@@ -8490,6 +8554,7 @@ def update_project_time_entry(
     entry.costo_total_snapshot = next_hours * rate_value
     entry.fuente_tarifa = normalize_rate_source(rate_source)
     entry.moneda = normalize_optional_text(moneda) or resolved_currency or entry.moneda or "MXN"
+    check_time_duplicate(db, entry)
     entry.updated_by = pm_context.user.id
     db.flush()
     refresh_project_labor_costs(db, empresa_id=pm_context.empresa_id, project_id=project.id)
@@ -8516,6 +8581,9 @@ def deactivate_project_time_entry(
 ) -> PMTimeEntryOut:
     ensure_pm_time_enabled(pm_context)
     entry = get_time_entry_for_company(db, pm_context.empresa_id, time_entry_id)
+    project = scoped_project_for_write(db, pm_context, entry.proyecto_id)
+    require_open_project(project)
+    db.refresh(entry)
     ensure_can_manage_time_entry(pm_context, entry)
     entry.activo = False
     entry.updated_by = pm_context.user.id
@@ -8853,7 +8921,9 @@ def deactivate_role_hourly_rate(
     return serialize_role_hourly_rate(rate)
 
 
-def ensure_budget_editable(budget: PMPresupuesto) -> None:
+def ensure_budget_editable(budget: PMPresupuesto, db: Session) -> None:
+    require_open_project(lock_project(db, budget.empresa_id, budget.proyecto_id))
+    db.refresh(budget)
     if not budget.activo or budget.estatus != "borrador":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -9497,8 +9567,8 @@ def create_project_budget(
     ip_address: str | None,
 ) -> PMPresupuestoOut:
     ensure_pm_budget_manage_access(pm_context)
-    project = get_project_for_company(db, pm_context.empresa_id, project_id)
-    ensure_project_is_operable(project)
+    project = lock_project(db, pm_context.empresa_id, project_id)
+    require_open_project(project)
     current_budget = get_active_project_budget_row(db, pm_context.empresa_id, project.id)
     if current_budget:
         refresh_project_budget_totals(db, empresa_id=pm_context.empresa_id, project_id=project.id)
@@ -9554,8 +9624,7 @@ def update_project_budget(
 ) -> PMPresupuestoOut:
     ensure_pm_budget_manage_access(pm_context)
     budget = get_budget_for_company(db, pm_context.empresa_id, budget_id)
-    ensure_project_is_operable(get_project_for_company(db, pm_context.empresa_id, budget.proyecto_id))
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     if nombre is not None:
         budget.nombre = normalize_required_text(nombre, "Nombre")
     if moneda is not None:
@@ -9592,8 +9661,7 @@ def approve_project_budget(
 ) -> PMPresupuestoOut:
     ensure_pm_budget_manage_access(pm_context)
     budget = get_budget_for_company(db, pm_context.empresa_id, budget_id)
-    ensure_project_is_operable(get_project_for_company(db, pm_context.empresa_id, budget.proyecto_id))
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     active_items = db.scalar(
         select(func.count(PMPresupuestoPartida.id)).where(
             PMPresupuestoPartida.empresa_id == pm_context.empresa_id,
@@ -9633,7 +9701,7 @@ def cancel_project_budget(
 ) -> PMPresupuestoOut:
     ensure_pm_budget_manage_access(pm_context)
     budget = get_budget_for_company(db, pm_context.empresa_id, budget_id)
-    ensure_project_is_operable(get_project_for_company(db, pm_context.empresa_id, budget.proyecto_id))
+    require_open_project(lock_project(db, pm_context.empresa_id, budget.proyecto_id))
     budget.estatus = "cancelado"
     budget.activo = False
     budget.updated_by = pm_context.user.id
@@ -9677,7 +9745,7 @@ def create_budget_item(
 ) -> PMPresupuestoPartidaOut:
     ensure_pm_budget_manage_access(pm_context)
     budget = get_budget_for_company(db, pm_context.empresa_id, budget_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     item_type = normalize_budget_item_type(tipo)
     validate_budget_item_parent(
         db,
@@ -9765,7 +9833,7 @@ def update_budget_item(
     ensure_pm_budget_manage_access(pm_context)
     item = get_budget_item_for_company(db, pm_context.empresa_id, item_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     next_type = normalize_budget_item_type(tipo or item.tipo)
     next_parent_id = parent_id if parent_id is not None else item.parent_id
     validate_budget_item_parent(
@@ -9903,7 +9971,7 @@ def create_budget_item_prerequisite(
     prerequisite_item = get_budget_item_for_company(db, pm_context.empresa_id, prerequisito_partida_id)
     validate_budget_prerequisite_pair(item=item, prerequisite_item=prerequisite_item)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     normalized_dependency_type = normalize_task_dependency_type(tipo_dependencia)
     if would_create_budget_prerequisite_cycle(
         db,
@@ -9977,7 +10045,7 @@ def delete_budget_item_prerequisite(
     if prerequisite.partida_id != item.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El requisito previo no existe para esta partida.")
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     prerequisite_item = get_budget_item_for_company(db, pm_context.empresa_id, prerequisite.prerequisito_partida_id)
     prerequisite_chapter = (
         get_budget_item_for_company(db, pm_context.empresa_id, prerequisite_item.parent_id)
@@ -10011,7 +10079,7 @@ def deactivate_budget_item(
     ensure_pm_budget_manage_access(pm_context)
     item = get_budget_item_for_company(db, pm_context.empresa_id, item_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     item.activo = False
     db.flush()
     if item.parent_id:
@@ -10049,7 +10117,7 @@ def add_budget_item_material(
     ensure_pm_budget_manage_access(pm_context)
     item = get_budget_item_for_company(db, pm_context.empresa_id, item_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     if item.tipo != "partida":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Solo las partidas pueden tener APU de materiales.")
 
@@ -10114,7 +10182,7 @@ def update_budget_item_material(
     component = get_budget_item_material_for_company(db, pm_context.empresa_id, component_id)
     item = get_budget_item_for_company(db, pm_context.empresa_id, component.partida_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     material = get_material_for_company_pm(db, pm_context.empresa_id, material_id) if material_id else None
     if material:
         component.material_id = material.id
@@ -10169,7 +10237,7 @@ def deactivate_budget_item_material(
     component = get_budget_item_material_for_company(db, pm_context.empresa_id, component_id)
     item = get_budget_item_for_company(db, pm_context.empresa_id, component.partida_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     component.activo = False
     db.flush()
     refresh_budget_item_tree(db, item)
@@ -10202,7 +10270,7 @@ def add_budget_item_labor(
     ensure_pm_budget_manage_access(pm_context)
     item = get_budget_item_for_company(db, pm_context.empresa_id, item_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     if item.tipo != "partida":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Solo las partidas pueden tener mano de obra APU.")
     hours = decimal_or_zero(horas_por_unidad)
@@ -10254,7 +10322,7 @@ def update_budget_item_labor(
     component = get_budget_item_labor_for_company(db, pm_context.empresa_id, component_id)
     item = get_budget_item_for_company(db, pm_context.empresa_id, component.partida_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     if rol is not None:
         component.rol = normalize_optional_text(rol)
     if descripcion is not None:
@@ -10306,7 +10374,7 @@ def deactivate_budget_item_labor(
     component = get_budget_item_labor_for_company(db, pm_context.empresa_id, component_id)
     item = get_budget_item_for_company(db, pm_context.empresa_id, component.partida_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, item.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     component.activo = False
     db.flush()
     refresh_budget_item_tree(db, item)
@@ -10338,7 +10406,7 @@ def add_budget_indirect(
 ) -> PMPresupuestoIndirectoOut:
     ensure_pm_budget_manage_access(pm_context)
     budget = get_budget_for_company(db, pm_context.empresa_id, budget_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     normalized_type = normalize_budget_indirect_type(tipo)
     indirect = PMPresupuestoIndirecto(
         empresa_id=pm_context.empresa_id,
@@ -10382,7 +10450,7 @@ def update_budget_indirect(
     ensure_pm_budget_manage_access(pm_context)
     indirect = get_budget_indirect_for_company(db, pm_context.empresa_id, indirect_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, indirect.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     if nombre is not None:
         indirect.nombre = normalize_required_text(nombre, "Nombre")
     if tipo is not None:
@@ -10419,7 +10487,7 @@ def deactivate_budget_indirect(
     ensure_pm_budget_manage_access(pm_context)
     indirect = get_budget_indirect_for_company(db, pm_context.empresa_id, indirect_id)
     budget = get_budget_for_company(db, pm_context.empresa_id, indirect.presupuesto_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     indirect.activo = False
     db.flush()
     refresh_project_budget_totals(db, empresa_id=pm_context.empresa_id, project_id=budget.proyecto_id)
@@ -11221,18 +11289,20 @@ def get_pm_executive_report(
     risks: list[PMExecutiveRiskOut] = []
     health_rank = {"verde": 0, "amarillo": 1, "rojo": 2}
 
+    sales_by_project = {}
     progress_map = project_progress_map(db, pm_context.empresa_id, projects)
     for project in projects:
         progress = progress_map[project.id]
         summary = cost_map.get(project.id)
-        presupuesto = decimal_or_zero(summary.presupuesto_detallado_venta if summary else ZERO)
+        sales_by_project[project.id] = decimal_or_zero(summary.presupuesto_detallado_venta if summary else ZERO)
+        presupuesto = decimal_or_zero(summary.presupuesto_detallado_costo if summary else ZERO)
         if presupuesto <= ZERO:
             presupuesto = decimal_or_zero(summary.presupuesto_estimado if summary else ZERO)
         if presupuesto <= ZERO:
             presupuesto = decimal_or_zero(project.presupuesto_estimado)
         presupuesto = quantize_money(presupuesto)
         costo_real = quantize_money(decimal_or_zero(summary.costo_total_real if summary else ZERO))
-        variacion_costo = quantize_money(costo_real - presupuesto)
+        variacion_costo = quantize_money(presupuesto - costo_real)
 
         estimation_stats = estimation_map.get(project.id, {})
         total_estimado = quantize_money(decimal_or_zero(estimation_stats.get("total_estimado")))
@@ -11400,7 +11470,7 @@ def get_pm_executive_report(
             health_rank.get(item.health, 0),
             item.alertas_criticas,
             item.desviacion_dias,
-            float(decimal_or_zero(item.variacion_costo)),
+            -float(decimal_or_zero(item.variacion_costo)),
             float(decimal_or_zero(item.pendiente_cobrar)),
         ),
         reverse=True,
@@ -11423,8 +11493,9 @@ def get_pm_executive_report(
     total_aprobado = quantize_money(sum(decimal_or_zero(item.total_aprobado) for item in filtered_rows) if filtered_rows else ZERO)
     total_cobrado = quantize_money(sum(decimal_or_zero(item.total_cobrado) for item in filtered_rows) if filtered_rows else ZERO)
     pendiente_por_cobrar = quantize_money(sum(decimal_or_zero(item.pendiente_cobrar) for item in filtered_rows) if filtered_rows else ZERO)
-    variacion_total_costo = quantize_money(costo_real_total - presupuesto_total)
-    margen_estimado_global = quantize_money(presupuesto_total - costo_real_total)
+    variacion_total_costo = quantize_money(presupuesto_total - costo_real_total)
+    sales_total = sum((sales_by_project[row.project_id] or row.presupuesto for row in filtered_rows), ZERO)
+    margen_estimado_global = quantize_money(sales_total - costo_real_total)
     porcentaje_cobrado_sobre_estimado = (
         quantize_percentage((total_cobrado / total_estimado) * Decimal("100"))
         if total_estimado > ZERO
@@ -11930,6 +12001,9 @@ def resolve_project_approval(
 ) -> PMAprobacionOut:
     ensure_pm_budget_manage_access(pm_context)
     approval = get_approval_for_company(db, pm_context.empresa_id, approval_id)
+    if approval.entidad_tipo == "estimacion":
+        require_open_project(lock_project(db, pm_context.empresa_id, approval.proyecto_id))
+        db.refresh(approval)
     if approval.estatus != "pendiente":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -13297,8 +13371,8 @@ def build_estimation_detail_values(
     validate_estimation_progress(previous_progress=previous_progress, current_progress=current_progress)
     period_progress = quantize_percentage(current_progress - previous_progress)
     previous_amount = quantize_money((importe_presupuestado * previous_progress) / Decimal("100"))
-    period_amount = quantize_money((importe_presupuestado * period_progress) / Decimal("100"))
     accumulated_amount = quantize_money((importe_presupuestado * current_progress) / Decimal("100"))
+    period_amount = accumulated_amount - previous_amount
     remaining_amount = quantize_money(max(ZERO, importe_presupuestado - accumulated_amount))
     return {
         "avance_anterior_pct": previous_progress,
@@ -13478,6 +13552,13 @@ def get_project_estimation(
     return serialize_estimation_detail_bundle(db, estimation)
 
 
+def lock_estimation_project(db: Session, company_id: str, estimation: PMEstimacion) -> PMProyecto:
+    project = lock_project(db, company_id, estimation.proyecto_id)
+    require_open_project(project)
+    db.refresh(estimation)
+    return project
+
+
 def create_project_estimation(
     db: Session,
     pm_context: PMContext,
@@ -13495,8 +13576,8 @@ def create_project_estimation(
     ip_address: str | None,
 ) -> PMEstimacionOut:
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para crear estimaciones en este proyecto PM.")
-    project = get_project_for_company(db, pm_context.empresa_id, project_id)
-    ensure_project_is_operable(project)
+    project = lock_project(db, pm_context.empresa_id, project_id)
+    require_open_project(project)
     budget = get_active_project_budget_row(db, pm_context.empresa_id, project.id)
     if not budget:
         raise HTTPException(
@@ -13562,8 +13643,7 @@ def update_project_estimation(
 ) -> PMEstimacionOut:
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para editar estimaciones en este proyecto PM.")
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus != "borrador":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo las estimaciones en borrador pueden editarse.")
     if nombre is not None:
@@ -13617,8 +13697,7 @@ def cancel_project_estimation(
 ) -> PMEstimacionOut:
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para cancelar estimaciones en este proyecto PM.")
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus == "cobrada":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Una estimacion cobrada no puede cancelarse.")
     if estimation.estatus == "cancelada":
@@ -13657,8 +13736,7 @@ def return_estimation_to_draft(
 ) -> PMEstimacionOut:
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para regresar estimaciones a borrador en este proyecto PM.")
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus != "enviada_aprobacion":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -13703,8 +13781,7 @@ def add_estimation_detail(
 ) -> PMEstimacionDetailOut:
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para editar partidas de esta estimación.")
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus != "borrador":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo las estimaciones en borrador pueden editarse.")
     if not presupuesto_partida_id:
@@ -13789,8 +13866,8 @@ def update_estimation_detail(
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para editar partidas de esta estimación.")
     detail = get_estimation_detail_for_company(db, pm_context.empresa_id, detail_id)
     estimation = get_estimation_for_company(db, pm_context.empresa_id, detail.estimacion_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
+    db.refresh(detail)
     if estimation.estatus != "borrador":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo las estimaciones en borrador pueden editarse.")
     if tarea_id is not None:
@@ -13866,8 +13943,7 @@ def submit_estimation(
 ) -> PMEstimacionOut:
     ensure_pm_project_edit_access(pm_context, "No tienes permiso para enviar estimaciones a aprobación en este proyecto PM.")
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus != "borrador":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo las estimaciones en borrador pueden enviarse.")
     refresh_estimation_totals(db, estimation_id=estimation.id)
@@ -13939,6 +14015,8 @@ def sync_estimation_from_approval(
     )
     if not estimation:
         return
+    if estimation.estatus != "enviada_aprobacion" or estimation.aprobacion_id != approval.id:
+        raise HTTPException(409, "La solicitud ya no corresponde a una estimación pendiente.")
     estimation.aprobacion_id = approval.id
     estimation.comentario_resolucion = approval.comentario_resolucion
     if next_status == "aprobada":
@@ -13965,8 +14043,7 @@ def approve_estimation(
 ) -> PMEstimacionOut:
     ensure_pm_estimation_manage_access(pm_context)
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus not in {"borrador", "enviada_aprobacion", "rechazada"}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Esa estimacion ya no puede aprobarse.")
     refresh_estimation_totals(db, estimation_id=estimation.id)
@@ -14008,8 +14085,7 @@ def reject_estimation(
 ) -> PMEstimacionOut:
     ensure_pm_estimation_manage_access(pm_context)
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus not in {"borrador", "enviada_aprobacion", "aprobada"}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Esa estimacion ya no puede rechazarse.")
     estimation.estatus = "rechazada"
@@ -14047,8 +14123,7 @@ def mark_estimation_sent(
 ) -> PMEstimacionOut:
     ensure_pm_estimation_manage_access(pm_context)
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    project = lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus != "aprobada":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo una estimacion aprobada puede marcarse como enviada.")
     estimation.estatus = "enviada_cliente"
@@ -14075,38 +14150,35 @@ def mark_estimation_collected(
     *,
     estimation_id: str,
     amount: Decimal | None,
+    expected_balance: Decimal | None = None,
     comment: str | None,
     ip_address: str | None,
 ) -> PMEstimacionOut:
     ensure_pm_estimation_manage_access(pm_context)
     estimation = get_estimation_for_company(db, pm_context.empresa_id, estimation_id)
-    project = get_project_for_company(db, pm_context.empresa_id, estimation.proyecto_id)
-    ensure_project_is_operable(project)
+    lock_estimation_project(db, pm_context.empresa_id, estimation)
     if estimation.estatus not in {"aprobada", "enviada_cliente", "cobrada"}:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Solo una estimacion aprobada o enviada puede registrarse como cobrada.")
     refresh_estimation_totals(db, estimation_id=estimation.id)
-    pending = decimal_or_zero(estimation.saldo_pendiente or estimation.monto_aprobado or estimation.monto_neto)
-    if pending <= ZERO and estimation.estatus == "cobrada":
-        return serialize_estimation(db, estimation)
-    if pending <= ZERO:
-        collected_now = ZERO
-    else:
-        collected_now = quantize_money(decimal_or_zero(amount) if amount is not None else pending)
-        if collected_now <= ZERO:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Debes indicar un monto cobrado valido.")
-        if collected_now > pending:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="El monto cobrado no puede superar el saldo pendiente.")
-        estimation.monto_cobrado = quantize_money(decimal_or_zero(estimation.monto_cobrado) + collected_now)
-    if pending <= ZERO:
-        estimation.monto_cobrado = quantize_money(decimal_or_zero(estimation.monto_cobrado))
-    estimation.saldo_pendiente = quantize_money(max(ZERO, decimal_or_zero(estimation.monto_aprobado or estimation.monto_neto) - decimal_or_zero(estimation.monto_cobrado)))
+    pending = decimal_or_zero(estimation.saldo_pendiente)
+    if estimation.estatus == "cobrada":
+        raise HTTPException(409, "La estimación ya está liquidada.")
+    collected_now = quantize_money(amount) if amount is not None else pending
+    if collected_now < ZERO or (pending > ZERO and collected_now == ZERO):
+        raise HTTPException(400, "Indica un monto cobrado positivo.")
+    if collected_now > pending:
+        raise HTTPException(409, "El monto cobrado no puede superar el saldo pendiente.")
+    if (expected_balance is not None and expected_balance != pending) or (
+        expected_balance is None and collected_now < pending
+    ):
+        raise HTTPException(409, "Verifica el saldo actualizado antes de registrar el abono. Recarga la estimación.")
+    estimation.monto_cobrado = quantize_money(decimal_or_zero(estimation.monto_cobrado) + collected_now)
+    estimation.saldo_pendiente = quantize_money(pending - collected_now)
     estimation.comentario_resolucion = normalize_optional_text(comment) or estimation.comentario_resolucion
     estimation.updated_by = pm_context.user.id
     if estimation.saldo_pendiente <= ZERO:
         estimation.estatus = "cobrada"
         estimation.cobrada_at = utcnow()
-    elif estimation.estatus == "aprobada":
-        estimation.estatus = "enviada_cliente"
     db.add(
         AuditLog(
             empresa_id=pm_context.empresa_id,

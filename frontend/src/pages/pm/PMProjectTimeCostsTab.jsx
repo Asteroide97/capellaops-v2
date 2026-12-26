@@ -72,6 +72,7 @@ export default function PMProjectTimeCostsTab({
   token,
 }) {
   const { membership, user } = useAuth();
+  const readOnly = !project?.activo || ["completado", "cancelado"].includes(project?.estatus);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -241,11 +242,11 @@ export default function PMProjectTimeCostsTab({
 
       <DataCard
         actions={
-          <ActionButton icon={<Plus size={16} strokeWidth={1.9} />} onClick={openCreateModal} tone="primary" type="button">
+          <ActionButton icon={<Plus size={16} strokeWidth={1.9} />} disabled={readOnly || saving} onClick={openCreateModal} tone="primary" type="button">
             Agregar horas
           </ActionButton>
         }
-        subtitle="Registros reales por proyecto o tarea. Cada registro guarda snapshot de la tarifa aplicada."
+        subtitle="Registros por proyecto o tarea con la tarifa vigente al momento de la captura."
         title="Registro de horas"
       >
         <ResultMeta label="registros" loaded={timeEntries.length} total={timeEntries.length} />
@@ -278,7 +279,7 @@ export default function PMProjectTimeCostsTab({
                   <td>
                     <div className="table-actions">
                       <ActionButton
-                        disabled={!canManageTimeEntry(entry, membership?.role, user?.id)}
+                        disabled={readOnly || saving || !canManageTimeEntry(entry, membership?.role, user?.id)}
                         onClick={() => openEditModal(entry)}
                         size="sm"
                         type="button"
@@ -286,7 +287,7 @@ export default function PMProjectTimeCostsTab({
                         Editar
                       </ActionButton>
                       <ActionButton
-                        disabled={!canManageTimeEntry(entry, membership?.role, user?.id)}
+                        disabled={readOnly || saving || !canManageTimeEntry(entry, membership?.role, user?.id)}
                         onClick={() => handleDeactivateTimeEntry(entry)}
                         size="sm"
                         tone="danger"
@@ -320,7 +321,7 @@ export default function PMProjectTimeCostsTab({
             <ActionButton disabled={saving} onClick={closeTimeModal} type="button">
               Cancelar
             </ActionButton>
-            <ActionButton disabled={saving} form="pm-time-entry-form" tone="primary" type="submit">
+            <ActionButton disabled={readOnly || saving} form="pm-time-entry-form" tone="primary" type="submit">
               {saving ? "Guardando..." : editingTimeEntry ? "Actualizar horas" : "Registrar horas"}
             </ActionButton>
           </div>
@@ -328,7 +329,7 @@ export default function PMProjectTimeCostsTab({
         onClose={closeTimeModal}
         open={timeModalOpen}
         size="large"
-        subtitle="Las horas guardan snapshot de la tarifa aplicada. Cambios posteriores de tarifa no alteran el histórico."
+        subtitle="Se conserva la tarifa original al editar las horas o la descripción. Cambiar la fecha o la persona vuelve a calcular la tarifa."
         title={editingTimeEntry ? "Editar registro de horas" : "Registrar horas"}
       >
         {error ? (

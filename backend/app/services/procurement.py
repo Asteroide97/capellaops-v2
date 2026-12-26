@@ -1786,6 +1786,10 @@ def get_purchase_order_for_company(
         OrdenCompra.empresa_id == empresa_id,
     )
     if for_update:
+        if db.get_bind().dialect.name == "sqlite":
+            connection = db.connection()
+            if not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
         query = (query.with_hint(OrdenCompra, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
                  .with_for_update().execution_options(populate_existing=True))
     order = db.scalar(query)
@@ -2938,11 +2942,19 @@ def receive_purchase_order(
             detail="La orden de compra necesita al menos un detalle.",
         )
 
+    reference = normalize_optional_text(documento_referencia)
+    if reference:
+        references = db.scalars(select(OrdenCompraRecepcion.documento_referencia).where(
+            OrdenCompraRecepcion.empresa_id == empresa.id,
+            OrdenCompraRecepcion.orden_compra_id == order.id,
+        ))
+        if any((value or "").strip().casefold() == reference.casefold() for value in references):
+            raise HTTPException(409, "La referencia de recepción ya se registró en esta orden.")
     receipt = OrdenCompraRecepcion(
         empresa_id=empresa.id,
         orden_compra_id=order.id,
         almacen_id=warehouse.id,
-        documento_referencia=normalize_optional_text(documento_referencia),
+        documento_referencia=reference,
         notas=normalize_optional_text(notas_recepcion),
         recibido_por_user_id=user.id,
     )

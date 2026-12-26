@@ -352,7 +352,7 @@ export default function PMExecutiveReportPage() {
           />
           <MetricCard
             icon={<CircleDollarSign size={18} strokeWidth={1.9} />}
-            label="Presupuesto total"
+            label="Presupuesto de costos"
             meta="Base del portafolio"
             tone="neutral"
             value={formatMoney(report?.kpis?.presupuesto_total_aprobado ?? 0)}
@@ -385,7 +385,7 @@ export default function PMExecutiveReportPage() {
         <DataCard subtitle="Portafolio económico consolidado del filtro actual." title="Resumen financiero">
           <div className="pm-executive-financial-grid">
             <div className="pm-executive-financial-item">
-              <span>Presupuesto total</span>
+              <span>Presupuesto de costos</span>
               <strong>{formatMoney(report?.financial_summary?.presupuesto_total ?? 0)}</strong>
             </div>
             <div className="pm-executive-financial-item">
@@ -393,7 +393,7 @@ export default function PMExecutiveReportPage() {
               <strong>{formatMoney(report?.financial_summary?.costo_real_total ?? 0)}</strong>
             </div>
             <div className="pm-executive-financial-item">
-              <span>Variación de costo</span>
+              <span>Presupuesto menos costo real</span>
               <strong>{formatMoney(report?.financial_summary?.variacion_costo ?? 0)}</strong>
             </div>
             <div className="pm-executive-financial-item">
@@ -504,7 +504,7 @@ export default function PMExecutiveReportPage() {
                     <div className="pm-executive-numeric-cell">
                       <strong>{formatMoney(item.presupuesto ?? 0)}</strong>
                       <span className="table-note">Costo real: {formatMoney(item.costo_real ?? 0)}</span>
-                      <span className="table-note">Variación: {formatMoney(item.variacion_costo ?? 0)}</span>
+                      <span className="table-note">Disponible: {formatMoney(item.variacion_costo ?? 0)}</span>
                     </div>
                   </td>
                   <td>

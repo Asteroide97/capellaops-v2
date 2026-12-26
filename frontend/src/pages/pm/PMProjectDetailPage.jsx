@@ -1053,7 +1053,7 @@ export default function PMProjectDetailPage() {
   const canManagePmUi = canManagePmRole(membershipRole, isSuperadmin);
   const canApprovePmUi = canApprovePmRole(membershipRole, isSuperadmin);
   const canEditProjectUi = canEditPmProjectRole(membershipRole, isSuperadmin);
-  const projectEditable = isPmProjectEditable(project);
+  const projectEditable = isPmProjectEditable(project) && project?.estatus !== "completado";
   const canManageActiveProjectUi = canManagePmUi && projectEditable;
   const canEditActiveProjectUi = canEditProjectUi && projectEditable;
   const canEditCrmLinkUi = canEditProjectUi;

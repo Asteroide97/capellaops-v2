@@ -241,6 +241,9 @@ function getDisplayedEstimationStatusLabel(item) {
   if (estimationShouldShowClosedWithoutBalance(item)) {
     return "Cerrada sin saldo";
   }
+  if (Number(item?.monto_cobrado) > 0 && Number(item?.saldo_pendiente) > 0) {
+    return "Cobro parcial";
+  }
   return getEstimationStatusLabel(item?.estatus);
 }
 
@@ -277,7 +280,7 @@ function buildDetailPayload(form) {
   };
 }
 
-function buildDetailPreview(candidate, currentProgress, fallbackPreviousProgress = 0) {
+function buildDetailPreview(candidate, currentProgress, fallbackPreviousProgress = null) {
   if (!candidate) {
     return {
       previousProgress: Number(fallbackPreviousProgress || 0),
@@ -293,8 +296,10 @@ function buildDetailPreview(candidate, currentProgress, fallbackPreviousProgress
   const normalizedCurrent = Number.isFinite(nextProgress) ? nextProgress : 0;
   const periodProgress = Math.max(0, normalizedCurrent - previousProgress);
   const budgetAmount = Number(candidate.importe_presupuestado ?? 0);
-  const periodAmount = (budgetAmount * periodProgress) / 100;
-  const accumulatedAmount = (budgetAmount * normalizedCurrent) / 100;
+  const budgetCents = Math.round(budgetAmount * 100);
+  const toCents = (percent) => Math.round((budgetCents * Math.round(percent * 100)) / 10000);
+  const accumulatedAmount = toCents(normalizedCurrent) / 100;
+  const periodAmount = Math.max(0, toCents(normalizedCurrent) - toCents(previousProgress)) / 100;
   const remainingAmount = Math.max(0, budgetAmount - accumulatedAmount);
   return {
     previousProgress,
@@ -781,6 +786,11 @@ export default function PMProjectEstimationsTab({
     const payload = isClosingWithoutBalance
       ? { monto_cobrado: 0 }
       : { monto_cobrado: Number(collectForm.amount || 0) };
+    payload.saldo_esperado = Number(collectTarget.saldo_pendiente ?? 0);
+    if (payload.monto_cobrado > payload.saldo_esperado) {
+      setCollectError("El monto supera el saldo pendiente.");
+      return;
+    }
     if (!isClosingWithoutBalance && Number(payload.monto_cobrado) <= 0) {
       setCollectError("Debes capturar un monto cobrado mayor a $0.00.");
       return;

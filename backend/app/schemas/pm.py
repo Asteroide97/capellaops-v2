@@ -820,6 +820,7 @@ class PMEstimacionResolveRequest(BaseModel):
 
 
 class PMEstimacionCobroRequest(BaseModel):
+    saldo_esperado: Decimal | None = Field(default=None, ge=0, decimal_places=2)
     monto_cobrado: Decimal | None = Field(default=None, ge=0)
     comentario: str | None = Field(default=None, max_length=2000)
 

@@ -405,6 +405,20 @@ class WeightedCostTests(unittest.TestCase):
                             target.execute(table.insert(), rows)
             finally:
                 engine.dispose()
+            # Exercise the reversible 0049 boundary before crossing forward-only migrations.
+            migrate('upgrade', '20261006_0049')
+            engine = create_engine(environment['DATABASE_URL'])
+            try:
+                self.assertIn('costing_policy', {c['name'] for c in inspect(engine).get_columns('movimientos_inventario')})
+            finally:
+                engine.dispose()
+            migrate('downgrade', '20260929_0048')
+            engine = create_engine(environment['DATABASE_URL'])
+            try:
+                self.assertNotIn('costing_token', {c['name'] for c in inspect(engine).get_columns('materiales')})
+            finally:
+                engine.dispose()
+
             migrate('upgrade', 'head')
             engine = create_engine(environment['DATABASE_URL'])
             try:
@@ -415,12 +429,6 @@ class WeightedCostTests(unittest.TestCase):
                     self.assertIsNone(stored.costing_policy)
                     self.assertEqual((stored.costo_unitario_snapshot, stored.costo_promedio_snapshot), (D('10'), D('7')))
                     self.assertIsNone(db.get(type(self.material), self.material.id).costing_token)
-            finally:
-                engine.dispose()
-            migrate('downgrade', '20260929_0048')
-            engine = create_engine(environment['DATABASE_URL'])
-            try:
-                self.assertNotIn('costing_token', {c['name'] for c in inspect(engine).get_columns('materiales')})
             finally:
                 engine.dispose()
 

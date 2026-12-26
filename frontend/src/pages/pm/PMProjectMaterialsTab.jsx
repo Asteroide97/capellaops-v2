@@ -612,9 +612,9 @@ export default function PMProjectMaterialsTab({
 
   async function handleSaveMovement(event) {
     event.preventDefault();
-    if (movementModalState.mode === "consume" && !canConsume) {
+    if (!canConsume) {
       closeMovementModal(true);
-      setError("El consumo requiere permisos de edición y un proyecto activo.");
+      setError("El consumo y la devolución requieren permisos de edición y un proyecto activo.");
       return;
     }
     setSaving(true);
@@ -747,7 +747,7 @@ export default function PMProjectMaterialsTab({
               Consumir material
             </ActionButton>
             <ActionButton
-              disabled={!canOperate}
+              disabled={!canConsume}
               icon={<RotateCcw size={16} strokeWidth={1.9} />}
               onClick={() => openMovementModal("return")}
               type="button"
@@ -819,7 +819,7 @@ export default function PMProjectMaterialsTab({
                               Consumir
                             </ActionButton>
                             <ActionButton
-                              disabled={Number(plan.cantidad_consumida_real || 0) <= 0}
+                              disabled={!canConsume || Number(plan.cantidad_consumida_real || 0) <= 0}
                               onClick={() => openMovementModal("return", { plan })}
                               size="sm"
                               type="button"

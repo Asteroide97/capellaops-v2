@@ -1815,6 +1815,7 @@ def mark_estimation_collected_endpoint(
             pm_context,
             estimation_id=estimation_id,
             amount=payload.monto_cobrado,
+            expected_balance=payload.saldo_esperado,
             comment=payload.comentario,
             ip_address=request.client.host if request.client else None,
         ),

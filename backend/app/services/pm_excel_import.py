@@ -23,6 +23,8 @@ from app.services.pm import (
     decimal_or_zero,
     ensure_pm_budget_manage_access,
     ensure_budget_editable,
+    lock_project,
+    require_open_project,
     get_budget_for_company,
     generate_next_estimation_folio,
     get_project_for_company,
@@ -616,7 +618,8 @@ def confirm_import(db: Session, pm_context: PMContext, session_id: str, *, warni
             return {"ok": True, "already_imported": True, **_load(session.summary_json, {})}
         raise HTTPException(status_code=409, detail="Esta importación no está disponible para confirmar.")
     session.status = "importing"
-    project = get_project_for_company(db, pm_context.empresa_id, session.proyecto_id)
+    project = lock_project(db, pm_context.empresa_id, session.proyecto_id)
+    require_open_project(project)
     existing_budget = db.scalar(select(PMPresupuesto.id).where(
         PMPresupuesto.empresa_id == pm_context.empresa_id,
         PMPresupuesto.proyecto_id == project.id,
@@ -828,7 +831,7 @@ def bulk_add_budget_items(db: Session, pm_context: PMContext, budget_id: str, it
     if not items or len(items) > 1000:
         raise HTTPException(status_code=400, detail="Agrega entre 1 y 1,000 partidas por operación.")
     budget = get_budget_for_company(db, pm_context.empresa_id, budget_id)
-    ensure_budget_editable(budget)
+    ensure_budget_editable(budget, db)
     parent_ids = {str(item.get("parent_id")) for item in items if item.get("parent_id")}
     if parent_ids:
         valid_parents = set(db.scalars(select(PMPresupuestoPartida.id).where(
