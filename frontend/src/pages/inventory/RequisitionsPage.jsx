@@ -32,7 +32,7 @@ import {
   updateRequisitionDetail,
 } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
-import { readRequisitionList, countRequisitionStates, refreshCommittedRequisitionList } from "./requisitionList";
+import { canCreatePurchaseOrder, readRequisitionList, countRequisitionStates, refreshCommittedRequisitionList } from "./requisitionList";
 import {
   ActionButton,
   DataCard,
@@ -224,17 +224,6 @@ function canCancelRequisition(requisition) {
 
 function canFulfillRequisition(requisition) {
   if (!requisition) {
-    return false;
-  }
-  return ["aprobada", "parcial"].includes(requisition.estatus) && !requisition.orden_compra_id && Number(requisition.cantidad_total_pendiente ?? 0) > 0;
-}
-
-
-function canCreatePurchaseOrder(requisition) {
-  if (!requisition) {
-    return false;
-  }
-  if (requisition.es_proyecto) {
     return false;
   }
   return ["aprobada", "parcial"].includes(requisition.estatus) && !requisition.orden_compra_id && Number(requisition.cantidad_total_pendiente ?? 0) > 0;
@@ -704,6 +693,10 @@ export default function RequisitionsPage() {
 
   function openPurchaseOrderModal(requisition) {
     resetFeedback();
+    if (!canCreatePurchaseOrder(requisition, permissions)) {
+      setError("La requisición ya no está disponible para compra. Actualiza el listado.");
+      return;
+    }
     setSelectedRequisition(requisition);
     setPurchaseOrderForm({
       proveedor_id: requisition.proveedor_sugerido_id || suppliers[0]?.id || "",
@@ -740,7 +733,8 @@ export default function RequisitionsPage() {
   }
 
   async function handleCreatePurchaseOrder() {
-    if (!selectedRequisition) {
+    if (saving || !canCreatePurchaseOrder(selectedRequisition, permissions)
+        || !purchaseOrderForm.proveedor_id || !purchaseOrderForm.almacen_destino_id) {
       return;
     }
 
@@ -1086,8 +1080,8 @@ export default function RequisitionsPage() {
                             Surtir
                           </ActionButton>
                         ) : null}
-                        {canCreatePurchaseOrder(requisition) ? (
-                          <ActionButton onClick={() => openPurchaseOrderFromList(requisition.id)} size="sm" type="button">
+                        {canCreatePurchaseOrder(requisition, permissions) ? (
+                          <ActionButton disabled={saving} onClick={() => openPurchaseOrderFromList(requisition.id)} size="sm" type="button">
                             Crear OC
                           </ActionButton>
                         ) : null}
@@ -1319,7 +1313,7 @@ export default function RequisitionsPage() {
                 Surtir
               </ActionButton>
             ) : null}
-            {canCreatePurchaseOrder(selectedRequisition) ? (
+            {canCreatePurchaseOrder(selectedRequisition, permissions) ? (
               <ActionButton disabled={saving} onClick={() => openPurchaseOrderModal(selectedRequisition)} type="button">
                 Crear OC
               </ActionButton>
@@ -1599,7 +1593,8 @@ export default function RequisitionsPage() {
               Cancelar
             </ActionButton>
             <ActionButton
-              disabled={saving || !purchaseOrderForm.proveedor_id || !purchaseOrderForm.almacen_destino_id}
+              disabled={saving || !canCreatePurchaseOrder(selectedRequisition, permissions)
+                || !purchaseOrderForm.proveedor_id || !purchaseOrderForm.almacen_destino_id}
               onClick={handleCreatePurchaseOrder}
               tone="primary"
               type="button"

@@ -15,7 +15,8 @@ from app.core.security import get_password_hash
 from app.db.session import get_db
 from app.models.inventory import Existencia
 from app.models.pm import PMProyecto
-from app.models.procurement import Proveedor
+from app.models.procurement import OrdenCompra, Proveedor
+from app.services import seed
 from app.services.pm import physical_progress
 from tests import test_staff_permissions as fixture
 
@@ -171,6 +172,67 @@ class ProjectFlow(unittest.TestCase):
         self.post("/pm/external-invites/" + invite["id"] + "/revoke")
         self.token = None
         self.request(path, status=403)
+
+    def test_general_order_stays_available_on_basic_and_uses_company_supplier(self):
+        self.company.plan_code = "basico"
+        seed.sync_company_modules(self.company, "basico")
+        supplier = Proveedor(empresa_id=self.company.id, nombre="Local")
+        other = Proveedor(empresa_id=self.other.id, nombre="Otra empresa")
+        self.db.add_all([supplier, other])
+        self.db.commit()
+        req = self.post("/inventory/requisitions", 201, folio="QA-GENERAL")
+        self.assertFalse(req["es_proyecto"])
+        route = "/inventory/requisitions/" + req["id"]
+        lines = self.post(route + "/details", material_id=self.material.id, cantidad=4)
+        self.post(route + "/submit")
+        self.post(route + "/approve", items=[dict(detail_id=lines["details"][0]["id"], cantidad_aprobada=4)])
+        self.post(route + "/create-purchase-order", 404, proveedor_id=other.id, almacen_destino_id=self.warehouse.id)
+        self.assertEqual(self.count(OrdenCompra), 0)
+        order = self.post(route + "/create-purchase-order", 201, proveedor_id=supplier.id,
+                          almacen_destino_id=self.warehouse.id)
+        self.assertEqual(order["requisicion_id"], req["id"])
+        self.assertEqual(self.count(OrdenCompra), 1)
+
+    def test_project_order_rechecks_live_permissions_and_plan(self):
+        supplier = Proveedor(empresa_id=self.company.id, nombre="Proveedor de prueba")
+        self.db.add(supplier)
+        self.db.commit()
+        project = self.post("/pm/projects", 201, nombre="Montaje", estatus="borrador")
+        base = "/pm/projects/" + project["id"]
+        task = self.post(base + "/tasks", 201, titulo="Instalación")
+        plan = self.post(base + "/materials/plan", 201, material_id=self.material.id,
+                         tarea_id=task["id"], cantidad_planificada=4, costo_unitario_estimado=5)
+        req = self.post(base + "/requisitions", 201, tarea_id=task["id"],
+                        items=[dict(plan_id=plan["id"], cantidad_solicitada=4)])
+        route = "/inventory/requisitions/" + req["id"]
+        convert = route + "/create-purchase-order"
+        body = dict(proveedor_id=supplier.id, almacen_destino_id=self.warehouse.id)
+        self.post(convert, 409, **body)
+        self.post("/pm/requisitions/" + req["id"] + "/submit")
+        self.post(route + "/approve", items=[dict(detail_id=req["details"][0]["id"], cantidad_aprobada=4)])
+        approved = self.request(route)
+        self.assertTrue(approved["es_proyecto"])
+        self.assertEqual(approved["tarea_id"], task["id"])
+        self.assertEqual(D(approved["cantidad_total_pendiente"]), D(4))
+        for role in ("almacenista", "user", "cajero", "supervisor", "comprador", "ejecutivo_comercial", "gerente_proyectos"):
+            with self.subTest(role=role):
+                self.member.role = role
+                self.db.commit()
+                self.post(convert, 403, **body)
+        self.member.role = "admin"
+        self.company.plan_code = "basico"
+        seed.sync_company_modules(self.company, "basico")
+        self.db.commit()
+        self.post(convert, 403, **body)
+        self.assertEqual(self.count(OrdenCompra), 0)
+        self.company.plan_code = "total"
+        seed.sync_company_modules(self.company, "total")
+        self.db.commit()
+        order = self.post(convert, 201, **body)
+        self.assertEqual(order["requisicion_id"], req["id"])
+        self.assertEqual(self.request(route)["orden_compra_id"], order["id"])
+        self.post(convert, 409, **body)
+        self.assertEqual(self.count(OrdenCompra), 1)
 
     def test_quote_purchase_stock_and_costs(self):
         stock = self.db.scalar(select(Existencia).where(Existencia.empresa_id == self.company.id))

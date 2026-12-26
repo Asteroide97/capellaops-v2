@@ -284,11 +284,11 @@ export default function PMProjectMaterialsTab({
       return inventoryMaterials;
     }
     return inventoryMaterials.filter((material) =>
-      [material.sku, material.nombre, material.codigo_barras, material.categoria]
+      material.id === planForm.material_id || [material.sku, material.nombre, material.codigo_barras, material.categoria]
         .filter(Boolean)
         .some((value) => safeDisplayText(value, "").toLowerCase().includes(q)),
     );
-  }, [inventoryMaterials, materialSearch]);
+  }, [inventoryMaterials, materialSearch, planForm.material_id]);
 
   const pendingPlans = useMemo(
     () => plans.filter((plan) => Number(plan.cantidad_pendiente || 0) > 0 && plan.activo),
@@ -389,7 +389,7 @@ export default function PMProjectMaterialsTab({
       observaciones: plan.observaciones ?? "",
     });
     setShowPlanCostOptions(false);
-    setMaterialSearch(`${safeDisplayText(plan.material_sku_snapshot)} ${safeDisplayText(plan.material_nombre_snapshot)}`);
+    setMaterialSearch("");
     setPlanModalOpen(true);
   }
 
@@ -1231,7 +1231,7 @@ export default function PMProjectMaterialsTab({
                 <option value="">Proyecto general</option>
                 {tasks.map((task) => (
                   <option key={task.id} value={task.id}>
-                    {safeDisplayText(task.nombre)}
+                    {safeDisplayText(task.titulo)}
                   </option>
                 ))}
               </select>

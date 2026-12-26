@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import TenantContext, get_tenant_context
-from app.services.access import require_permission
+from app.services.access import permissions_for, require_permission
 from app.db.session import get_db, reserve_sqlite_writer
 from app.schemas.procurement import (
     RequisitionApproveRequest,
@@ -641,6 +641,7 @@ def create_purchase_order_from_requisition_endpoint(
             empresa=context.empresa,
             user=context.user,
             requisition_id=requisition_id,
+            can_manage_projects="pm.manage" in permissions_for(context.user, context.empresa, context.membership),
             proveedor_id=payload.proveedor_id,
             almacen_destino_id=payload.almacen_destino_id,
             folio=payload.folio,

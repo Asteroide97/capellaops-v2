@@ -2526,12 +2526,15 @@ def create_purchase_order_from_requisition(
     empresa: Empresa,
     user: Usuario,
     requisition_id: str,
+    can_manage_projects: bool,
     proveedor_id: str,
     almacen_destino_id: str,
     folio: str | None,
     ip_address: str | None,
 ) -> PurchaseOrderResponse:
     requisition = get_requisition_for_company(db, empresa.id, requisition_id, for_update=True)
+    if (requisition.es_proyecto or requisition.proyecto_id) and not can_manage_projects:
+        raise HTTPException(status_code=403, detail="Sin permiso para convertir requisiciones de proyectos.")
     if requisition.estatus not in {"aprobada", "parcial"}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

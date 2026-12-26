@@ -1,3 +1,10 @@
+export function canCreatePurchaseOrder(requisition, permissions = []) {
+  if (!permissions.includes("inventory.manage") || !requisition) return false;
+  if ((requisition.es_proyecto || requisition.proyecto_id) && !permissions.includes("pm.manage")) return false;
+  return ["aprobada", "parcial"].includes(requisition.estatus)
+    && !requisition.orden_compra_id && Number(requisition.cantidad_total_pendiente) > 0;
+}
+
 export async function readRequisitionList(fetchList) {
   const response = await fetchList();
   if (!response || !Array.isArray(response.items) || !Number.isInteger(response.total)
