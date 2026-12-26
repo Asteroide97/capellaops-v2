@@ -83,10 +83,16 @@ function PublicOnlyRoute({ children }) {
 
 
 function ModuleRoute({ children, moduleName, permission }) {
-  const { modules, permissions, ready, impersonation, user, empresaId, membership } = useAuth();
+  const { modules, permissions, ready, impersonation, user, empresaId, membership, accessOffline, recheckAccess } = useAuth();
   const location = useLocation();
 
   if (!ready) return <div className="screen-center">Cargando módulo...</div>;
+  if (accessOffline && ["users.manage", "projects.edit", "crm.sales", "reports.read", "purchases.prepare",
+    "stock.read", "stock.receive", "pos.sell"].includes(permission)) {
+    return <section role="alert" className="ops-note">
+      No se pudo confirmar tu acceso. <button type="button" onClick={recheckAccess}>Verificar acceso</button>
+    </section>;
+  }
   const module = modules.find((item) => item.name === moduleName);
   const canRender = moduleName === "superadmin"
     ? module?.enabled && user?.is_superadmin && !impersonation
@@ -106,7 +112,7 @@ function ModuleRoute({ children, moduleName, permission }) {
     );
   }
 
-  return <section className="permission-view" key={[empresaId, user?.id, membership?.role, membership?.warehouse_ids?.join(","), permissions.join(",")].join(":")}>{children}</section>;
+  return <section className="permission-view" key={[empresaId, user?.id, membership?.role, membership?.warehouse_ids?.slice().sort().join(","), permissions.join(",")].join(":")}>{children}</section>;
 }
 
 

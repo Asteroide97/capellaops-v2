@@ -195,11 +195,18 @@ export async function apiRequest(path, { method = "GET", body, token, empresaId 
     has_empresa_id: Boolean(empresaId),
   });
 
+  const accessRead = token && method === "GET" && (
+    path === "/me" || path === "/company/users" || path === "/operations/warehouses" ||
+    path === "/specialists/projects" || path === "/specialists/commercial"
+  );
   let response;
   try {
     response = await fetch(url, {
       method,
       headers,
+      ...(token && method === "GET" ? { cache: "no-store" } : {}),
+      ...(accessRead && typeof AbortSignal !== "undefined" && AbortSignal.timeout
+        ? { signal: AbortSignal.timeout(12000) } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {

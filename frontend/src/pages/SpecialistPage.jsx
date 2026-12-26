@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { assignmentKey } from "../auth/accessWatch";
 import { useAuth } from "../auth/AuthContext";
 import { apiRequest } from "../api/client";
 import "./operations.css";
@@ -139,7 +140,7 @@ function Report({ data }) {
 const screens = { report: Report, buying: Buying, projects: Projects, commercial: Commercial };
 
 export default function SpecialistPage({ page }) {
-  const { token, empresaId } = useAuth();
+  const { token, empresaId, accessRevision, recheckAccess } = useAuth();
   const [warehouses, setWarehouses] = useState(null);
   const [selected, select] = useState("");
   const [data, setData] = useState(null);
@@ -149,32 +150,53 @@ export default function SpecialistPage({ page }) {
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const Screen = screens[page.resource];
+  const accessTick = page.scoped ? 0 : accessRevision;
+  const latest = useRef(0);
+  function revoke(err) {
+    ++latest.current;
+    setData(null);
+    setWarehouses(null);
+    success("");
+    if ([401, 403].includes(err.status)) recheckAccess();
+  }
   const suffix = page.scoped ? "?almacen_id=" + encodeURIComponent(selected) : "";
   useEffect(() => {
     let alive = true;
-    fail(""); setData(null);
+    const seq = ++latest.current;
+    // Background checks keep a valid draft. A different scope remounts the form.
     async function load() {
       if (page.scoped && !selected) {
         const list = await apiRequest("/operations/warehouses", { token, empresaId });
-        if (alive) { setWarehouses(list); select(list[0]?.id ?? ""); }
+        if (alive && seq === latest.current) { fail(""); setWarehouses(list); select(list[0]?.id ?? ""); }
         return;
       }
       const result = await apiRequest("/specialists/"+page.resource+suffix,{ token, empresaId });
-      if (alive) setData(result);
+      if (alive && seq === latest.current) {
+        fail("");
+        setData(result);
+      }
     }
-    load().catch(err => { if (alive) fail(err.message); });
+    load().catch(err => {
+      if (!alive || seq !== latest.current) return;
+      setData(null);
+      success("");
+      if (page.scoped) setWarehouses(null);
+      fail(err.message);
+    });
     return () => { alive = false; };
-  }, [token, empresaId, selected, suffix, page, revision]);
+  }, [token, empresaId, selected, suffix, page, revision, accessTick]);
 
   async function send(path, body, method, text) {
     if (lock.current) return;
+    ++latest.current;
     lock.current = true; setBusy(true); fail(""); success("");
     try {
       const out = await apiRequest("/specialists/"+path+suffix,{ token, empresaId, body, method });
       success(out.folio ? text+" "+out.folio : text);
+      ++latest.current;
       setData(null); refresh(n => n+1);
     } catch (err) {
-      if ([401,403,404].includes(err.status)) setData(null);
+      if ([401,403,404].includes(err.status)) revoke(err);
       fail(err.message || "No se pudo guardar el cambio.");
     } finally { lock.current=false; setBusy(false); }
   }
@@ -190,6 +212,6 @@ export default function SpecialistPage({ page }) {
     {message && <p role="status" className="ops-note">{message}</p>}
     {error && <div className="ops-note ops-error" role="alert">{error} <button type="button" onClick={() => {select("");refresh(n => n+1);}}>Actualizar</button></div>}
     {!data && !error && warehouses?.length !== 0 && <p role="status">Cargando…</p>}
-    {data && <fieldset className="ops-body" disabled={busy}><Screen data={data} send={send} /></fieldset>}
+    {data && <fieldset className="ops-body" disabled={busy}><Screen key={assignmentKey(data)} data={data} send={send} /></fieldset>}
   </section>;
 }

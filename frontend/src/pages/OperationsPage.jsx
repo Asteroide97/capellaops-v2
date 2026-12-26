@@ -31,7 +31,7 @@ function Ticket({ ticket, onClose, copy = false }) {
   );
 }
 
-function OwnSales({ token, empresaId, warehouse, onTicket }) {
+function OwnSales({ token, empresaId, warehouse, onTicket, onDenied }) {
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState(null);
   const [error, fail] = useState("");
@@ -45,7 +45,11 @@ function OwnSales({ token, empresaId, warehouse, onTicket }) {
     setData(null); fail("");
     apiRequest("/operations/my-sales" + query + "&offset=" + offset, { token, empresaId })
       .then(value => { if (active) setData(value); })
-      .catch(err => { if (active) fail(err.message); });
+      .catch(err => {
+        if (!active) return;
+        if ([401, 403].includes(err.status)) onDenied(err);
+        else fail(err.message);
+      });
     return () => { active = false; current.current = false; };
   }, [token, empresaId, query, offset, revision]);
 
@@ -56,7 +60,10 @@ function OwnSales({ token, empresaId, warehouse, onTicket }) {
       const result = await apiRequest("/operations/my-sales/" + encodeURIComponent(id) + "/ticket" + query, { token, empresaId });
       if (current.current) onTicket(result);
     } catch (err) {
-      if (current.current) { fail(err.message); setData(null); }
+      if (current.current) {
+        if ([401, 403].includes(err.status)) onDenied(err);
+        else { fail(err.message); setData(null); }
+      }
     } finally { if (current.current) setLoading(false); }
   }
   return <section className="ops-panel" aria-label="Mis ventas">
@@ -84,11 +91,14 @@ export default function OperationsPage({ mode }) {
 }
 
 function Workspace({ mode, token, empresaId, permissions }) {
+  const { recheckAccess } = useAuth();
   const selling = mode === "sale";
   const receiving = mode === "receive";
   const requesting = mode === "stock" && permissions.includes("stock.request");
   const [locations, setLocations] = useState(null);
   const [warehouse, setWarehouse] = useState("");
+  const [warehouseRevision, reloadWarehouses] = useState(0);
+  const [checking, setChecking] = useState(false);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -112,28 +122,70 @@ function Workspace({ mode, token, empresaId, permissions }) {
   const preview = checkout(cart, method, received, warehouse, shift);
   const disabled = busy || uncertain;
 
-  useEffect(() => {
-    if (warehouse) return;
-    let current = true;
-    apiRequest("/operations/warehouses", { token, empresaId }).then(rows => {
-      if (current) {
-        setLocations(rows);
-        setWarehouse(rows[0]?.id || "");
-      }
-    }).catch(err => { if (current) setError(err.message); });
-    return () => { current = false; };
-  }, [token, empresaId, warehouse, version]);
+  function resetWarehouse() {
+    setPage(null);
+    setTicket(null);
+    showHistory(false);
+    clearCart();
+    operation.current = null;
+    select(null);
+    setAmount("");
+    setSuccess("");
+    setSearch("");
+    setQuery("");
+    setOffset(0);
+  }
+
+  function denyWarehouse(err) {
+    resetWarehouse();
+    setLocations(null);
+    setWarehouse("");
+    setChecking(false);
+    setError(err.message);
+    if ([401, 403].includes(err.status)) recheckAccess();
+  }
+
+  function checkWarehouses() {
+    // Keep the route's membership snapshot in sync with a manually refreshed selector.
+    recheckAccess();
+    setChecking(true);
+    setError("");
+    setPage(null);
+    setSearch("");
+    setQuery("");
+    setOffset(0);
+    select(null);
+    reloadWarehouses(n => n + 1);
+  }
 
   useEffect(() => {
-    if (!warehouse) return;
+    let current = true;
+    apiRequest("/operations/warehouses", { token, empresaId }).then(rows => {
+      if (!current) return;
+      const retained = rows.some(row => row.id === warehouse);
+      if (!retained && warehouse) resetWarehouse();
+      setChecking(false);
+      setLocations(rows);
+      setWarehouse(retained ? warehouse : rows[0]?.id || "");
+      reload(n => n + 1);
+    }).catch(err => { if (current) denyWarehouse(err); });
+    return () => { current = false; };
+  }, [token, empresaId, warehouseRevision]);
+
+  useEffect(() => {
+    if (!warehouse || checking) return;
     let current = true;
     const args = new URLSearchParams({ almacen_id: warehouse, q: query, offset });
     setPage(null);
     apiRequest("/operations/" + (receiving ? "pending" : "stock") + "?" + args, { token, empresaId })
       .then(data => { if (current) setPage(data); })
-      .catch(err => { if (current) setError(err.message); });
+      .catch(err => {
+        if (!current) return;
+        if ([401, 403].includes(err.status)) denyWarehouse(err);
+        else setError(err.message);
+      });
     return () => { current = false; };
-  }, [token, empresaId, warehouse, query, offset, receiving, version]);
+  }, [token, empresaId, warehouse, query, offset, receiving, version, checking]);
 
   function refresh() {
     setPage(null);
@@ -170,7 +222,9 @@ function Workspace({ mode, token, empresaId, permissions }) {
       }
       refresh();
     } catch (err) {
-      if (!err.status || err.status >= 500) {
+      if ([401, 403].includes(err.status)) {
+        denyWarehouse(err);
+      } else if (!err.status || err.status >= 500) {
         setUncertain(true);
         const ref = operation.current ? "VTA-" + operation.current.replaceAll("-", "").toUpperCase() : selected?.folio;
         setError("No se pudo confirmar el registro. Pide al administrador que revise la operación antes de repetirla." +
@@ -214,9 +268,9 @@ function Workspace({ mode, token, empresaId, permissions }) {
       {success && <div className="ops-note" role="status">{success}</div>}
       {error && <div className="ops-note ops-error" role="alert">{error}</div>}
       {locations?.length === 0 && <p>No tienes almacenes activos asignados. Solicita acceso al administrador.</p>}
-      {!warehouse && !locations && !error && <p role="status">Cargando almacenes…</p>}
-      {!warehouse && error && <button type="button" onClick={refresh}>Reintentar consulta</button>}
-      {warehouse && (
+      {(checking || (!warehouse && !locations && !error)) && <p role="status">Cargando almacenes…</p>}
+      {!checking && ((!warehouse && error) || locations?.length === 0) && <button type="button" onClick={checkWarehouses}>Reintentar consulta</button>}
+      {warehouse && !checking && (
         <fieldset className="ops-body" disabled={disabled}>
           <div className="ops-panel">
             <form className="ops-actions" onSubmit={e => { e.preventDefault(); setQuery(search.trim()); refresh(); }}>
@@ -232,11 +286,11 @@ function Workspace({ mode, token, empresaId, permissions }) {
                   onChange={e => setSearch(e.target.value)} />
               </label>
               <button type="submit">Buscar</button>
-              <button type="button" className="ops-secondary" onClick={() => { setSearch(""); setQuery(""); refresh(); }}>Actualizar</button></>}
+              <button type="button" className="ops-secondary" onClick={checkWarehouses}>Actualizar</button></>}
             </form>
             {canReview && <button type="button" className="ops-secondary" disabled={!!cart.length}
               aria-expanded={history} onClick={() => showHistory(!history)}>{history ? "Volver a venta" : "Mis ventas"}</button>}
-            {history ? <OwnSales key={warehouse} token={token} empresaId={empresaId} warehouse={warehouse} onTicket={setTicket} /> : <>
+            {history ? <OwnSales key={warehouse} token={token} empresaId={empresaId} warehouse={warehouse} onTicket={setTicket} onDenied={denyWarehouse} /> : <>
             {selling && page && !shift && <p className="ops-note">Se necesita un turno abierto. Pide al administrador que abra caja y pulsa Actualizar.</p>}
             {!page && !error && <p role="status">Consultando…</p>}
             {page?.items.length === 0 && <p>{receiving ? "No hay recepciones pendientes para esta búsqueda." : "Sin resultados en este almacén."}</p>}

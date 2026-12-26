@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { apiRequest, getInventoryOnboardingStatus } from "../api/client";
-
+import { watchAccess } from "./accessWatch";
 
 const AuthContext = createContext(null);
+const ACCESS_WARNING = "No se pudo actualizar tu acceso. Revisa tu conexión o consulta al propietario.";
 const TOKEN_KEY = "capella_ops_token";
 const EMPRESA_KEY = "capella_ops_empresa_id";
 const ORIGINAL_SUPERADMIN_TOKEN_KEY = "capella_ops_original_superadmin_token";
@@ -35,6 +36,9 @@ export function AuthProvider({ children }) {
   const [modules, setModules] = useState([]);
   const [permissions, setPermissions] = useState([]);
   const generation = useRef(0);
+  const [accessRevision, setAccessRevision] = useState(0);
+  const [accessOffline, setAccessOffline] = useState(false);
+  const accessCheck = useRef(null);
   const [limits, setLimits] = useState(null);
   const [impersonation, setImpersonation] = useState(false);
   const [impersonatedBy, setImpersonatedBy] = useState(null);
@@ -50,6 +54,7 @@ export function AuthProvider({ children }) {
     setPermissions([]);
     setModules([]);
     setInventoryOnboarding(DEFAULT_ONBOARDING);
+    setAccessOffline(false);
     setToken(nextToken);
     setEmpresaId(nextEmpresaId);
   }
@@ -85,7 +90,7 @@ export function AuthProvider({ children }) {
     setNotice("");
   }
 
-  async function hydrateSession(activeToken, activeEmpresaId) {
+  async function hydrateSession(activeToken, activeEmpresaId, background = false) {
     const current = ++generation.current;
     let me;
     try {
@@ -101,6 +106,9 @@ export function AuthProvider({ children }) {
     }
 
     if (current !== generation.current) return;
+    setAccessOffline(false);
+    setNotice(previous => previous === ACCESS_WARNING ? "" : previous);
+    setAccessRevision(n => n + 1);
     setPermissions(me.permissions ?? []);
     setUser(me.user);
     setEmpresa(me.empresa);
@@ -111,6 +119,8 @@ export function AuthProvider({ children }) {
     setImpersonation(Boolean(me.impersonation));
     setImpersonatedBy(me.impersonated_by ?? null);
     setImpersonationEndsAt(me.impersonation_ends_at ?? null);
+    // Periodic checks do not reset a valid onboarding session or refetch setup on every tick.
+    if (background && permissions.includes("inventory.manage") && me.permissions?.includes("inventory.manage")) return;
     setInventoryOnboarding(buildOnboardingState());
 
     const inventoryModule = (me.modules ?? []).find(
@@ -286,13 +296,18 @@ export function AuthProvider({ children }) {
     let active = true;
     function checkMembership() {
       if (!active) return;
-      hydrateSession(token, empresaId).catch(error => {
+      return hydrateSession(token, empresaId, true).catch(error => {
         if (!active) return;
         if (error?.status === 401) clearSession();
-        else setNotice("No se pudo actualizar tu acceso. Revisa tu conexión o consulta al propietario.");
+        else {
+          setAccessOffline(true);
+          setNotice(ACCESS_WARNING);
+        }
       });
     }
-    window.addEventListener("focus", checkMembership);
+    accessCheck.current = checkMembership;
+    const stopWatching = watchAccess(empresaId, checkMembership,
+      membership?.role !== "owner" && !user?.is_superadmin);
     const raw = empresa?.trial_ends_at || "";
     const utcEnd = /(?:Z|[+-]\d\d:\d\d)$/i.test(raw) ? raw : raw + "Z";
     const remaining = Date.parse(utcEnd) - Date.now();
@@ -300,10 +315,12 @@ export function AuthProvider({ children }) {
       ? window.setTimeout(checkMembership, remaining + 250) : null;
     return () => {
       active = false;
-      window.removeEventListener("focus", checkMembership);
+      accessCheck.current = null;
+      stopWatching();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [ready, token, empresaId, empresa?.access_status, empresa?.trial_ends_at]);
+  }, [ready, token, empresaId, empresa?.access_status, empresa?.trial_ends_at,
+      membership?.role, user?.is_superadmin, permissions.includes("inventory.manage")]);
 
   const value = {
     token,
@@ -327,6 +344,9 @@ export function AuthProvider({ children }) {
     registerStart,
     registerVerify,
     refreshSession,
+    accessRevision,
+    accessOffline,
+    recheckAccess: () => accessCheck.current?.(),
     switchCompany,
     startImpersonationSession,
     exitImpersonation,

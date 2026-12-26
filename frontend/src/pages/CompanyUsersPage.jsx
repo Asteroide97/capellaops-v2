@@ -1,4 +1,5 @@
 import { emptyFilters, matchesMember, restrictions, warehouseSummary } from "../lib/team";
+import { notifyAccessChange } from "../auth/accessWatch";
 import "./team.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -147,7 +148,7 @@ function CopyInvitation({ issued }) {
 }
 
 export default function CompanyUsersPage() {
-  const { empresa, empresaId, limits, permissions, refreshSession, token, user } = useAuth();
+  const { empresa, empresaId, limits, permissions, refreshSession, recheckAccess, token, user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -176,6 +177,26 @@ export default function CompanyUsersPage() {
   const [step, setStep] = useState(1);
   const [history, setHistory] = useState(null);
   const historyRequest = useRef(0);
+  const teamRequest = useRef(0);
+  const [unavailable, setUnavailable] = useState(false);
+
+  function discardTeam(err) {
+    ++teamRequest.current;
+    ++historyRequest.current;
+    setUnavailable(true);
+    setItems([]);
+    setMeta({});
+    setHistory(null);
+    setIssued(null);
+    setRoleTarget(null);
+    setStatusTarget(null);
+    setGrants([]);
+    setInviteModalOpen(false);
+    setInviteForm(defaultInviteForm);
+    setSuccess("");
+    setFilters(emptyFilters);
+    if ([401, 403].includes(err?.status)) recheckAccess();
+  }
   const filter = key => ({ value: filters[key], onChange: event =>
     setFilters({ ...filters, [key]: event.target.value }) });
 
@@ -185,13 +206,26 @@ export default function CompanyUsersPage() {
     try {
       const entries = await apiRequest("/company/users/" + item.id + "/history", { token, empresaId });
       if (historyRequest.current === seq) setHistory({ item, entries });
-    } catch {
-      if (historyRequest.current === seq) setHistory({ item, error: true });
+    } catch (err) {
+      if (historyRequest.current !== seq) return;
+      if ([401, 403].includes(err.status)) discardTeam(err);
+      else setHistory({ item, error: true });
     }
   }
 
   async function loadCompanyUsers() {
-    const response = await listCompanyUsers({ token, empresaId });
+    const seq = ++teamRequest.current;
+    let response;
+    try {
+      response = await listCompanyUsers({ token, empresaId });
+    } catch (err) {
+      if (teamRequest.current !== seq) return;
+      discardTeam(err);
+      throw err;
+    }
+    if (teamRequest.current !== seq) return;
+    setUnavailable(false);
+    setError("");
     setItems(response.items ?? []);
     setMeta({
       plan_code: response.plan_code, warehouses: response.warehouses, assignable_roles: response.assignable_roles,
@@ -218,6 +252,7 @@ export default function CompanyUsersPage() {
     }
 
     bootstrap();
+    return () => { ++teamRequest.current; ++historyRequest.current; };
   }, [token, empresaId, canManage]);
 
   const currentLimits = meta.limits ?? limits;
@@ -250,6 +285,7 @@ export default function CompanyUsersPage() {
         await loadCompanyUsers();
       }
     } catch (err) {
+      if ([401, 403].includes(err.status)) discardTeam(err);
       setError(err.message || "No se pudo actualizar la invitación.");
     } finally {
       setSubmitting(false);
@@ -336,6 +372,7 @@ export default function CompanyUsersPage() {
       setInviteModalOpen(false);
       await syncUsersState();
     } catch (requestError) {
+      if ([401, 403].includes(requestError.status)) discardTeam(requestError);
       setError(requestError.message || "No se pudo registrar la invitación.");
     } finally {
       setSubmitting(false);
@@ -358,10 +395,12 @@ export default function CompanyUsersPage() {
         empresaId,
         payload: { role: roleValue, warehouse_ids: grants },
       });
+      notifyAccessChange(empresaId);
       setSuccess(response.message || "Rol actualizado correctamente.");
       setRoleTarget(null);
       await syncUsersState();
     } catch (requestError) {
+      if ([401, 403].includes(requestError.status)) discardTeam(requestError);
       setError(requestError.message || "No se pudo actualizar el rol.");
     } finally {
       setSubmitting(false);
@@ -389,10 +428,12 @@ export default function CompanyUsersPage() {
             empresaId,
             payload: { is_active: true, warehouse_ids: grants },
           });
+      notifyAccessChange(empresaId);
       setSuccess(response.message || "Estado actualizado correctamente.");
       setStatusTarget(null);
       await syncUsersState();
     } catch (requestError) {
+      if ([401, 403].includes(requestError.status)) discardTeam(requestError);
       setError(requestError.message || "No se pudo actualizar el estado del usuario.");
     } finally {
       setSubmitting(false);
@@ -409,6 +450,13 @@ export default function CompanyUsersPage() {
         tone="warning"
       />
     );
+  }
+
+  if (unavailable) {
+    return <section role="alert" className="ops-note">
+      No se pudo comprobar el acceso al equipo. Los datos se ocultaron.
+      <button type="button" onClick={() => loadCompanyUsers().catch(() => setUnavailable(true))}>Reintentar</button>
+    </section>;
   }
 
   if (loading) {

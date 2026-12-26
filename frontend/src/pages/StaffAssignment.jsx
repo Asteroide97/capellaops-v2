@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { notifyAccessChange } from "../auth/accessWatch";
 import "./staffAssignment.css";
 
 export default function StaffAssignment({ kind, recordId, onSaved }) {
@@ -43,6 +44,7 @@ function AssignmentEditor({ kind, recordId, token, empresaId, onSaved }) {
     try {
       const body = { previous_id: data.user_id, user_id: selected || null, transfer_open: transfer };
       const result = await apiRequest(url, { token, empresaId, method: "PUT", body });
+      notifyAccessChange(empresaId);
       setData({ ...data, user_id: result.user_id });
       setTransfer(false);
       notify((result.user_id ? "Asignación guardada." : "Asignación retirada.") +
