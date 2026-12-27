@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { checkout, lineCents, money, units } from "../lib/staffOperations";
+import { forgetSale, pendingSaleKey, readPending, rememberSale, saleFolio, withDeadline } from "../lib/saleRecovery";
 import "./operations.css";
 
 const quantity = value => Number(value).toLocaleString("es-MX", { maximumFractionDigits: 4 });
@@ -91,7 +92,7 @@ export default function OperationsPage({ mode }) {
 }
 
 function Workspace({ mode, token, empresaId, permissions }) {
-  const { recheckAccess } = useAuth();
+  const { recheckAccess, user } = useAuth();
   const selling = mode === "sale";
   const receiving = mode === "receive";
   const requesting = mode === "stock" && permissions.includes("stock.request");
@@ -117,17 +118,19 @@ function Workspace({ mode, token, empresaId, permissions }) {
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
-  const operation = useRef(null);
+  const pendingKey = selling ? pendingSaleKey(empresaId, user?.id) : null;
+  const [pending, setPending] = useState(() => readPending(pendingKey));
+  const [needsReview, setNeedsReview] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
   const shift = page?.turno_id;
   const preview = checkout(cart, method, received, warehouse, shift);
-  const disabled = busy || uncertain;
+  const disabled = busy || uncertain || !!pending;
 
   function resetWarehouse() {
     setPage(null);
     setTicket(null);
     showHistory(false);
     clearCart();
-    operation.current = null;
     select(null);
     setAmount("");
     setSuccess("");
@@ -201,36 +204,85 @@ function Workspace({ mode, token, empresaId, permissions }) {
     setMethod("efectivo");
   }
 
+  function finishReview(message) {
+    forgetSale(pendingKey, pending.id);
+    setPending(null);
+    setNeedsReview(false);
+    setReviewed(false);
+    clearCart();
+    refresh();
+    setSuccess(message);
+  }
+
+  async function checkSale() {
+    if (!pending || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    setReviewed(false);
+    setNeedsReview(false);
+    const path = "/operations/sales/" + pending.id + "/status?almacen_id=" + encodeURIComponent(pending.warehouse);
+    try {
+      const result = await withDeadline(signal => apiRequest(path, { token, empresaId, signal }));
+      const folio = saleFolio(pending.id);
+      if (result?.estatus === "pagada") finishReview("Venta registrada " + folio + ". No vuelvas a cobrar.");
+      else if (result?.estatus === "cancelada") finishReview("Venta cancelada " + folio + ". Verifica el pago con administración.");
+      else setError("Respuesta sin confirmar. Vuelve a consultar el folio.");
+    } catch (err) {
+      if ([401, 403].includes(err.status)) {
+        denyWarehouse(err);
+        setNeedsReview(err.status === 403);
+      } else {
+        setNeedsReview(err.status === 404);
+        setError(err.status === 404 ? "El folio aún no aparece. Espera y consulta de nuevo antes de revisar con administración."
+          : "No se pudo consultar el folio. Revisa tu conexión y vuelve a consultar.");
+      }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
   async function send(path, body) {
     if (disabled || lock.current || !body) return;
     lock.current = true;
     setBusy(true);
     setError("");
     setSuccess("");
+    let id;
     try {
       if (selling) {
-        operation.current ??= crypto.randomUUID();
-        body = { ...body, operacion_id: operation.current };
-      }
-      const result = await apiRequest("/operations/" + path, { token, empresaId, method: "POST", body });
-      if (selling) {
-        operation.current = null;
+        id = crypto.randomUUID();
+        if (!rememberSale(pendingKey, id, warehouse)) {
+          setPending(readPending(pendingKey));
+          setError("Venta sin enviar. Revisa las operaciones pendientes y el almacenamiento de la pestaña.");
+          return;
+        }
+        const result = await withDeadline(signal => apiRequest("/operations/sales", {
+          token, empresaId, method: "POST", body: { ...body, operacion_id: id }, signal,
+        }));
+        if (result?.folio !== saleFolio(id) || !Array.isArray(result.productos)) throw new Error("Ticket incompleto");
+        forgetSale(pendingKey, id);
         setTicket(result);
         clearCart();
       } else {
+        const result = await apiRequest("/operations/" + path, { token, empresaId, method: "POST", body });
         setSuccess((receiving ? "Recepción registrada en " : "Solicitud enviada con folio ") + result.folio + ".");
       }
       refresh();
     } catch (err) {
-      if ([401, 403].includes(err.status)) {
-        denyWarehouse(err);
-      } else if (!err.status || err.status >= 500) {
-        setUncertain(true);
-        const ref = operation.current ? "VTA-" + operation.current.replaceAll("-", "").toUpperCase() : selected?.folio;
-        setError("No se pudo confirmar el registro. Pide al administrador que revise la operación antes de repetirla." +
+      if (selling && !id) {
+        setError("Venta sin enviar. No se pudo generar una referencia.");
+      } else if (!err.status || err.status >= 500 || err.status === 408) {
+        if (selling) setPending({ id, warehouse });
+        else setUncertain(true);
+        const ref = selling ? saleFolio(id) : selected?.folio;
+        setError("No se pudo confirmar el registro. Revisa la operación antes de repetirla." +
           (ref ? " Folio " + ref : ""));
       } else {
-        setError(err.message);
+        if (selling) forgetSale(pendingKey, id);
+        if ([401, 403].includes(err.status)) denyWarehouse(err);
+        else setError(err.message);
       }
     } finally {
       lock.current = false;
@@ -267,6 +319,20 @@ function Workspace({ mode, token, empresaId, permissions }) {
       </header>
       {success && <div className="ops-note" role="status">{success}</div>}
       {error && <div className="ops-note ops-error" role="alert">{error}</div>}
+      {pending && <section className="ops-panel" aria-label="Venta por verificar">
+        <h3>Venta por verificar</h3>
+        <strong>{saleFolio(pending.id)}</strong>
+        <p>No vuelvas a cobrar. Consultar el estado no registra otra venta.</p>
+        <button type="button" disabled={busy} onClick={checkSale}>{busy ? "Consultando…" : "Consultar estado"}</button>
+        {needsReview && <>
+          <label><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />
+            Ya revisé el folio y el pago con administración.</label>
+          <button type="button" className="ops-secondary" disabled={busy || !reviewed}
+            onClick={() => finishReview("Revisión manual finalizada. Se vació el carrito sin enviar otra venta.")}>
+            Finalizar revisión y vaciar carrito
+          </button>
+        </>}
+      </section>}
       {locations?.length === 0 && <p>No tienes almacenes activos asignados. Solicita acceso al administrador.</p>}
       {(checking || (!warehouse && !locations && !error)) && <p role="status">Cargando almacenes…</p>}
       {!checking && ((!warehouse && error) || locations?.length === 0) && <button type="button" onClick={checkWarehouses}>Reintentar consulta</button>}

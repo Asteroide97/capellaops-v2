@@ -1807,18 +1807,18 @@ export default function PMProjectBudgetTab({
                   {(selectedOperationalItem.materials?.length ?? 0) === 0 ? (
                     <EmptyState compact note="Sin materiales en esta partida." title="Sin materiales" />
                   ) : (
-                    <DataTable columns={["Material", "Cantidad por unidad", "Costo unitario", "Total", "Acciones"]}>
+                    <DataTable className="pm-mobile-rows" columns={["Material", "Cantidad por unidad", "Costo unitario", "Total", "Acciones"]}>
                       <tbody>
                         {selectedOperationalItem.materials.map((component) => (
                           <tr key={component.id}>
-                            <td>
+                            <td data-label="Material">
                               <div className="inventory-cell-main">{safeDisplayText(component.material_nombre_snapshot)}</div>
                               <div className="inventory-cell-sub">{safeDisplayText(component.material_sku_snapshot, "Sin SKU")}</div>
                             </td>
-                            <td>{formatNumber(component.cantidad_por_unidad ?? 0)}</td>
-                            <td>{formatMoney(component.costo_unitario ?? 0)}</td>
-                            <td>{formatMoney(component.costo_total ?? 0)}</td>
-                            <td>
+                            <td data-label="Cantidad por unidad">{formatNumber(component.cantidad_por_unidad ?? 0)}</td>
+                            <td data-label="Costo unitario">{formatMoney(component.costo_unitario ?? 0)}</td>
+                            <td data-label="Total">{formatMoney(component.costo_total ?? 0)}</td>
+                            <td data-label="Acciones">
                               {canEditBudget ? (
                                 <div className="table-actions">
                                   <ActionButton onClick={(event) => openEditMaterialModal(component, event)} size="sm" type="button">
@@ -1841,18 +1841,18 @@ export default function PMProjectBudgetTab({
                   {(selectedOperationalItem.labor_components?.length ?? 0) === 0 ? (
                     <EmptyState compact note="Sin mano de obra en esta partida." title="Sin mano de obra" />
                   ) : (
-                    <DataTable columns={["Rol / descripción", "Horas por unidad", "Tarifa por hora", "Total", "Acciones"]}>
+                    <DataTable className="pm-mobile-rows" columns={["Rol / descripción", "Horas por unidad", "Tarifa por hora", "Total", "Acciones"]}>
                       <tbody>
                         {selectedOperationalItem.labor_components.map((component) => (
                           <tr key={component.id}>
-                            <td>
+                            <td data-label="Rol / descripción">
                               <div className="inventory-cell-main">{safeDisplayText(component.rol, "Sin rol")}</div>
                               <div className="inventory-cell-sub">{safeDisplayText(component.descripcion, "Sin descripción")}</div>
                             </td>
-                            <td>{formatNumber(component.horas_por_unidad ?? 0)}</td>
-                            <td>{formatMoney(component.tarifa_hora ?? 0)}</td>
-                            <td>{formatMoney(component.costo_total ?? 0)}</td>
-                            <td>
+                            <td data-label="Horas por unidad">{formatNumber(component.horas_por_unidad ?? 0)}</td>
+                            <td data-label="Tarifa por hora">{formatMoney(component.tarifa_hora ?? 0)}</td>
+                            <td data-label="Total">{formatMoney(component.costo_total ?? 0)}</td>
+                            <td data-label="Acciones">
                               {canEditBudget ? (
                                 <div className="table-actions">
                                   <ActionButton onClick={(event) => openEditLaborModal(component, event)} size="sm" type="button">
@@ -1888,15 +1888,15 @@ export default function PMProjectBudgetTab({
             {(indirects?.length ?? 0) === 0 ? (
               <EmptyState compact note="Sin costos indirectos." title="Sin costos indirectos" />
             ) : (
-              <DataTable columns={["Concepto", "Tipo", "Valor", "Monto calculado", "Acciones"]}>
+              <DataTable className="pm-mobile-rows" columns={["Concepto", "Tipo", "Valor", "Monto calculado", "Acciones"]}>
                 <tbody>
                   {indirects.map((indirect) => (
                     <tr key={indirect.id}>
-                      <td>{safeDisplayText(indirect.nombre)}</td>
-                      <td>{indirectTypeLabels[indirect.tipo] ?? safeDisplayText(indirect.tipo)}</td>
-                      <td>{indirect.tipo === "porcentaje" ? formatPercent(indirect.porcentaje ?? 0) : formatMoney(indirect.monto ?? 0)}</td>
-                      <td>{formatMoney(indirect.monto ?? 0)}</td>
-                      <td>
+                      <td data-label="Concepto">{safeDisplayText(indirect.nombre)}</td>
+                      <td data-label="Tipo">{indirectTypeLabels[indirect.tipo] ?? safeDisplayText(indirect.tipo)}</td>
+                      <td data-label="Valor">{indirect.tipo === "porcentaje" ? formatPercent(indirect.porcentaje ?? 0) : formatMoney(indirect.monto ?? 0)}</td>
+                      <td data-label="Monto calculado">{formatMoney(indirect.monto ?? 0)}</td>
+                      <td data-label="Acciones">
                         {canEditBudget ? (
                           <div className="table-actions">
                             <ActionButton onClick={(event) => openEditIndirectModal(indirect, event)} size="sm" type="button">

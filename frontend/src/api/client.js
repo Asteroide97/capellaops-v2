@@ -173,7 +173,7 @@ async function parseResponse(response) {
 }
 
 
-export async function apiRequest(path, { method = "GET", body, token, empresaId } = {}) {
+export async function apiRequest(path, { method = "GET", body, token, empresaId, signal } = {}) {
   const url = `${API_URL}${path}`;
   const headers = {
     "Content-Type": "application/json",
@@ -205,7 +205,8 @@ export async function apiRequest(path, { method = "GET", body, token, empresaId 
       method,
       headers,
       ...(token && method === "GET" ? { cache: "no-store" } : {}),
-      ...(accessRead && typeof AbortSignal !== "undefined" && AbortSignal.timeout
+      ...(signal ? { signal } : {}),
+      ...(!signal && accessRead && typeof AbortSignal !== "undefined" && AbortSignal.timeout
         ? { signal: AbortSignal.timeout(12000) } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });

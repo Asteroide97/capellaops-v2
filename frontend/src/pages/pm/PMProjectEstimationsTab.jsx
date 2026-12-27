@@ -1005,7 +1005,7 @@ export default function PMProjectEstimationsTab({
           title="Aún no hay estimaciones registradas"
         />
         ) : (
-          <DataTable columns={["Folio / nombre", "Periodo", "Estatus", "Bruto", "Retención", "Neto", "Cobrado", "Pendiente", "Acciones"]}>
+          <DataTable className="pm-mobile-rows" columns={["Folio / nombre", "Periodo", "Estatus", "Bruto", "Retención", "Neto", "Cobrado", "Pendiente", "Acciones"]}>
             <tbody>
               {estimations.map((item) => {
                 const status = getEstimationStatus(item);
@@ -1014,24 +1014,24 @@ export default function PMProjectEstimationsTab({
                 const canSubmit = status === "borrador" && hasDetails && estimationHasGrossAmount(item);
                 return (
                   <tr key={item.id}>
-                    <td>
+                    <td data-label="Folio / nombre">
                       <div className="pm-estimation-cell-title">
                         <strong>{safeDisplayText(item.folio, "Sin folio")}</strong>
                         <span>{normalizePmCopy(safeDisplayText(item.nombre))}</span>
                       </div>
                     </td>
-                    <td>{formatEstimationPeriod(item)}</td>
-                    <td>
+                    <td data-label="Periodo">{formatEstimationPeriod(item)}</td>
+                    <td data-label="Estatus">
                       <StatusBadge tone={getDisplayedEstimationStatusTone(item)}>
                         {getDisplayedEstimationStatusLabel(item)}
                       </StatusBadge>
                     </td>
-                    <td>{formatMoney(item.monto_bruto ?? 0)}</td>
-                    <td>{formatMoney(item.retencion_monto ?? 0)}</td>
-                    <td>{formatMoney(item.monto_neto ?? 0)}</td>
-                    <td>{formatMoney(item.monto_cobrado ?? 0)}</td>
-                    <td>{formatMoney(item.saldo_pendiente ?? 0)}</td>
-                    <td>
+                    <td data-label="Bruto">{formatMoney(item.monto_bruto ?? 0)}</td>
+                    <td data-label="Retención">{formatMoney(item.retencion_monto ?? 0)}</td>
+                    <td data-label="Neto">{formatMoney(item.monto_neto ?? 0)}</td>
+                    <td data-label="Cobrado">{formatMoney(item.monto_cobrado ?? 0)}</td>
+                    <td data-label="Pendiente">{formatMoney(item.saldo_pendiente ?? 0)}</td>
+                    <td data-label="Acciones">
                       <div className="pm-estimation-actions">
                         <ActionButton onClick={() => loadEstimationDetail(item.id)} type="button">
                           <Eye size={14} />
@@ -1474,7 +1474,7 @@ export default function PMProjectEstimationsTab({
                 title="Agrega al menos una partida"
               />
             ) : (
-              <DataTable
+              <DataTable className="pm-mobile-rows"
                 columns={[
                   "Código",
                   "Concepto",
@@ -1492,12 +1492,12 @@ export default function PMProjectEstimationsTab({
                 <tbody>
                   {(selectedEstimation.details ?? []).map((detail) => (
                     <tr key={detail.id}>
-                      <td>{safeDisplayText(detail.codigo_snapshot, "—")}</td>
-                      <td>{normalizePmCopy(safeDisplayText(detail.concepto_snapshot, "Sin concepto"))}</td>
-                      <td>{safeDisplayText(detail.unidad_snapshot, "—")}</td>
-                      <td>{formatMoney(detail.importe_presupuestado ?? 0)}</td>
-                      <td>{formatPercent(detail.avance_anterior_pct ?? 0)}</td>
-                      <td>
+                      <td data-label="Código">{safeDisplayText(detail.codigo_snapshot, "—")}</td>
+                      <td data-label="Concepto">{normalizePmCopy(safeDisplayText(detail.concepto_snapshot, "Sin concepto"))}</td>
+                      <td data-label="Unidad">{safeDisplayText(detail.unidad_snapshot, "—")}</td>
+                      <td data-label="Importe presupuestado">{formatMoney(detail.importe_presupuestado ?? 0)}</td>
+                      <td data-label="Avance anterior %">{formatPercent(detail.avance_anterior_pct ?? 0)}</td>
+                      <td data-label="Avance actual %">
                         <div className="pm-estimation-progress-cell">
                           <span>{formatPercent(detail.avance_actual_pct ?? 0)}</span>
                           <StatusBadge tone={Number(detail.avance_actual_pct ?? 0) > 0 ? "success" : "neutral"}>
@@ -1505,11 +1505,11 @@ export default function PMProjectEstimationsTab({
                           </StatusBadge>
                         </div>
                       </td>
-                      <td>{formatPercent(detail.avance_periodo_pct ?? 0)}</td>
-                      <td>{formatMoney(detail.importe_periodo ?? 0)}</td>
-                      <td>{formatMoney(detail.importe_acumulado ?? 0)}</td>
-                      <td>{formatMoney(detail.saldo_por_estimar ?? 0)}</td>
-                      <td>
+                      <td data-label="Avance periodo %">{formatPercent(detail.avance_periodo_pct ?? 0)}</td>
+                      <td data-label="Importe periodo">{formatMoney(detail.importe_periodo ?? 0)}</td>
+                      <td data-label="Importe acumulado">{formatMoney(detail.importe_acumulado ?? 0)}</td>
+                      <td data-label="Saldo por estimar">{formatMoney(detail.saldo_por_estimar ?? 0)}</td>
+                      <td data-label="Acciones">
                         {estimationCanEdit(selectedEstimation) ? (
                           <div className="pm-estimation-actions">
                             <ActionButton onClick={() => openEditDetailModal(detail)} type="button">

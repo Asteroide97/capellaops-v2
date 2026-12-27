@@ -135,6 +135,23 @@ class StaffTests(unittest.TestCase):
         self.assertEqual(pos.calculate_expected_cash(pos.get_active_shift_for_company(
             self.db, self.company.id, self.warehouse.id)), D(36))
 
+    def test_status_rechecks_assignment_and_never_replays_sale(self):
+        ctx = ops.sell_context(self.context('user'))
+        body = self.payload(self.opened().id)
+        args = body.operacion_id, self.warehouse.id, ctx, self.db
+        self.denied(404, ops.sale_status, *args)
+        ops.sale(body, REQ, ctx, self.db)
+        for _ in range(3):
+            self.assertEqual(ops.sale_status(*args), {'estatus': 'pagada'})
+        self.denied(403, ops.my_sales, self.warehouse.id, 0, ctx, self.db)
+        self.denied(403, ops.sale_status, body.operacion_id, str(uuid4()), ctx, self.db)
+        self.member.warehouse_ids = []
+        self.db.commit()
+        self.denied(403, ops.sale_status, *args)
+        self.denied(403, ops.sell_context, self.context('almacenista'))
+        self.assertEqual(self.count(Venta), 1)
+        self.assertEqual(self.units(), D(18))
+
     def test_one_operation_id_cannot_create_two_sales(self):
         ctx = ops.sell_context(self.context('user'))
         body = self.payload(self.opened().id)

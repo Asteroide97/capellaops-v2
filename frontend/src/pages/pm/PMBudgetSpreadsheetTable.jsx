@@ -8,6 +8,8 @@ const COLUMNS = [
   ["quantity", "Cantidad"], ["price", "P.U."],
 ];
 
+const FIELD_LABELS = Object.fromEntries(COLUMNS);
+
 function cleanRows(text) {
   return String(text || "").replace(/\r/g, "").split("\n").filter((line) => line.trim()).map((line) => line.split("\t").map((cell) => cell.trim()));
 }
@@ -112,13 +114,13 @@ export default function PMBudgetSpreadsheetTable({ canEdit, chapters = [], items
       <div className="pm-budget-spreadsheet-head"><div><span className="pm-project-setup-eyebrow"><Table2 size={14} /> Presupuesto</span><h3>Vista tipo hoja de cálculo</h3></div>
         <ActionButton disabled={!canEdit || !items.length} icon={<ClipboardPaste size={15} />} onClick={() => setPasteOpen(true)} type="button">Pegar desde Excel</ActionButton>
       </div>
-      <div className="pm-budget-sheet-scroll"><table className="pm-budget-sheet-table"><thead><tr><th>Código</th><th>Concepto</th><th>Unidad</th><th>Cantidad</th><th>P.U.</th><th>Importe</th></tr></thead><tbody>
+      <div className="pm-budget-sheet-scroll"><table className="pm-budget-sheet-table pm-mobile-rows"><thead><tr><th>Código</th><th>Concepto</th><th>Unidad</th><th>Cantidad</th><th>P.U.</th><th>Importe</th></tr></thead><tbody>
         {flattened.map((item) => {
           const isChapter = item.tipo === "capitulo";
           const isEditing = (field) => editing?.itemId === item.id && editing?.field === field;
           const cell = (field, value, className = "") => (
-            <td className={className} key={field}>
-              {isEditing(field) ? <><input aria-invalid={Boolean(cellError)} autoFocus disabled={Boolean(savingCell)} onBlur={() => { if (skipBlurSave.current) { skipBlurSave.current = false; return; } saveEdit(false); }} onChange={(event) => { setEditValue(event.target.value); setCellError(""); }} onKeyDown={handleCellKeyDown} type={["quantity", "price"].includes(field) ? "number" : "text"} value={editValue} />{savingCell?.itemId === item.id && savingCell?.field === field ? <small className="pm-budget-sheet-cell-status">Guardando…</small> : null}{cellError ? <small className="pm-budget-sheet-cell-error">{cellError}</small> : null}</> : (
+            <td className={className} data-label={FIELD_LABELS[field]} key={field}>
+              {isEditing(field) ? <><input aria-label={FIELD_LABELS[field]} aria-invalid={Boolean(cellError)} autoFocus disabled={Boolean(savingCell)} onBlur={() => { if (skipBlurSave.current) { skipBlurSave.current = false; return; } saveEdit(false); }} onChange={(event) => { setEditValue(event.target.value); setCellError(""); }} onKeyDown={handleCellKeyDown} type={["quantity", "price"].includes(field) ? "number" : "text"} value={editValue} />{savingCell?.itemId === item.id && savingCell?.field === field ? <small className="pm-budget-sheet-cell-status">Guardando…</small> : null}{cellError ? <small className="pm-budget-sheet-cell-error">{cellError}</small> : null}</> : (
                 <button className={`pm-budget-sheet-cell ${field === "concept" ? "is-concept" : ""}`} data-editable-cell="true" data-field={field} data-item-id={item.id} disabled={!canEdit} onClick={(event) => startEdit(item, field, event)} title="Selecciona para editar" type="button">{value}</button>
               )}
             </td>
@@ -129,7 +131,7 @@ export default function PMBudgetSpreadsheetTable({ canEdit, chapters = [], items
             {cell("unit", isChapter ? "—" : safeDisplayText(item.unidad, "—"))}
             {cell("quantity", isChapter ? "—" : formatNumber(item.cantidad ?? 0), "is-number")}
             {cell("price", isChapter ? "—" : formatMoney(item.precio_unitario ?? 0), "is-number")}
-            <td className="is-number">{formatMoney(item.subtotal_venta ?? 0)}</td>
+            <td className="is-number" data-label="Importe">{formatMoney(item.subtotal_venta ?? 0)}</td>
           </tr>;
         })}
         {!flattened.length ? <tr><td className="pm-budget-sheet-empty" colSpan="6">Agrega partidas o pega varias filas para comenzar.</td></tr> : null}
@@ -143,7 +145,7 @@ export default function PMBudgetSpreadsheetTable({ canEdit, chapters = [], items
         <div className="pm-budget-paste-modal">
           <textarea onChange={(event) => setPasteText(event.target.value)} onPaste={() => setPasteError("")} placeholder="Copia filas y columnas desde Excel y pégalas aquí…" value={pasteText} />
           {maxColumns ? <div className="pm-budget-paste-mapping">{COLUMNS.map(([field, label], index) => <label key={field}>{label}<select onChange={(event) => setPasteMapping((current) => ({ ...current, [field]: Number(event.target.value) }))} value={pasteMapping[field]}><option value={-1}>Ignorar</option>{Array.from({ length: maxColumns }, (_, col) => <option key={col} value={col}>Columna {col + 1}</option>)}</select></label>)}</div> : null}
-          {parsedRows.length ? <div className="pm-budget-paste-preview"><strong>Vista previa · {parsedRows.length} filas</strong><div className="pm-budget-sheet-scroll"><table className="pm-budget-sheet-table"><thead><tr>{COLUMNS.map(([, label]) => <th key={label}>{label}</th>)}</tr></thead><tbody>{parsedRows.slice(0, 8).map((row, index) => <tr key={index}>{COLUMNS.map(([field]) => <td key={field}>{safeDisplayText(row[pasteMapping[field]], "—")}</td>)}</tr>)}</tbody></table></div></div> : null}
+          {parsedRows.length ? <div className="pm-budget-paste-preview"><strong>Vista previa · {parsedRows.length} filas</strong><div className="pm-budget-sheet-scroll"><table className="pm-budget-sheet-table pm-mobile-rows"><thead><tr>{COLUMNS.map(([, label]) => <th key={label}>{label}</th>)}</tr></thead><tbody>{parsedRows.slice(0, 8).map((row, index) => <tr key={index}>{COLUMNS.map(([field]) => <td key={field} data-label={FIELD_LABELS[field]}>{safeDisplayText(row[pasteMapping[field]], "—")}</td>)}</tr>)}</tbody></table></div></div> : null}
           {pasteError ? <p className="inventory-form-note-danger">{pasteError}</p> : null}
           <p className="table-note">Las filas solo se agregan al guardar esta confirmación. El precio unitario representa precio de venta, no costo interno.</p>
         </div>

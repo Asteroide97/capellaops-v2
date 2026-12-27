@@ -220,6 +220,21 @@ def sale(payload: CatalogSale, request: Request, context: TenantContext = Depend
 
 
 
+@router.get("/sales/{operation_id}/status")
+def sale_status(operation_id: UUID, almacen_id: str, context: TenantContext = Depends(sell_context),
+                db: Session = Depends(get_db)):
+    """Reconcile a lost response without granting access to ticket history."""
+    require_warehouse(db, context, almacen_id)
+    status = db.scalar(select(Venta.estatus).where(
+        Venta.empresa_id == context.empresa.id, Venta.usuario_id == context.user.id,
+        Venta.almacen_id == almacen_id, Venta.folio == "VTA-" + operation_id.hex.upper(),
+        Venta.estatus.in_(("pagada", "cancelada")),
+    ))
+    if not status:
+        raise HTTPException(404, "Sin confirmación para esta operación.")
+    return {"estatus": status}
+
+
 def own_sales(db, context, almacen_id):
     require_permission(context, "pos.own_tickets")
     require_warehouse(db, context, almacen_id)
