@@ -472,7 +472,7 @@ def _render_pdf(story_builder):
     )
 
     def draw_page_footer(canvas, doc):
-        footer = f"Impreso: {_date_label(datetime.utcnow())} | Pagina {canvas.getPageNumber()}"
+        footer = f"Impreso: {_date_label(datetime.utcnow())} UTC | Pagina {canvas.getPageNumber()}"
         canvas.saveState()
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(rl["colors"].HexColor("#64748b"))
@@ -690,7 +690,8 @@ def build_pm_simple_progress_report_pdf(
             ("Trabajo", _text(progress_row.nombre, "Sin nombre")),
             ("Codigo", _text(progress_row.codigo, "Sin codigo")),
             ("Responsable", _text(progress_row.responsable_nombre, "Sin responsable")),
-            ("Estado operativo", _pm_simple_operational_status_label(progress_row.estado_operativo)),
+            ("Estado del proyecto", _text(project.estatus).replace("_", " ").capitalize()),
+            ("Seguimiento manual", _pm_simple_operational_status_label(progress_row.estado_operativo)),
             ("Avance", _percent(progress_row.avance_porcentaje)),
         ]
         secondary_rows = [
@@ -723,13 +724,13 @@ def build_pm_simple_progress_report_pdf(
         story.append(rl["Spacer"](1, 3 * rl["mm"]))
         story.append(_build_meta_table(rl, styles, secondary_rows, col_widths=[40 * rl["mm"], 138 * rl["mm"]]))
         story.append(rl["Spacer"](1, 4 * rl["mm"]))
-        story.append(_paragraph(rl, "Historial de avances", styles["section"]))
+        story.append(_paragraph(rl, "Historial de avances manuales", styles["section"]))
         story.append(
             _build_line_table(
                 rl,
                 styles,
                 ["Fecha", "Usuario", "Comentario", "Avance", "Estado", "Proximo paso", "Bloqueo", "Evidencia"],
-                history_rows or [["-", "-", "No hay avances registrados", "-", "-", "-", "-", "-"]],
+                history_rows or [["-", "-", "Sin registros manuales de avance", "-", "-", "-", "-", "-"]],
                 col_widths=[
                     20 * rl["mm"],
                     22 * rl["mm"],

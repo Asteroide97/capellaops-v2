@@ -224,6 +224,7 @@ from app.services.pm import (
     list_project_members,
     list_budget_item_prerequisites,
     list_simple_project_progress_history,
+    build_simple_work_progress_rows,
     list_simple_work_progress,
     list_task_dependencies,
     list_projects,
@@ -952,13 +953,8 @@ def get_simple_project_progress_report_pdf_endpoint(
     db: Session = Depends(get_db),
 ) -> Response:
     project = get_project_for_company(db, pm_context.empresa_id, project_id)
-    work_progress = list_simple_work_progress(
-        db,
-        pm_context,
-        limit=1000,
-        offset=0,
-    )
-    progress_row = next((item for item in work_progress.items if item.proyecto_id == project_id), None)
+    rows = build_simple_work_progress_rows(db, pm_context, project_id=project.id)
+    progress_row = rows[0] if rows else None
     if progress_row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -622,7 +622,7 @@ export default function MaterialsPage() {
               Importar Excel/CSV
             </ActionButton>
             <ActionButton disabled={listState !== "ready"} onClick={exportCurrentView} size="sm" type="button">
-              Exportar CSV
+              Exportar página CSV
             </ActionButton>
             <ActionButton onClick={openCreateModal} size="sm" tone="primary" type="button">
               Agregar Material

@@ -3969,6 +3969,7 @@ def build_simple_work_progress_rows(
     db: Session,
     pm_context: PMContext,
     *,
+    project_id: str | None = None,
     search: str | None = None,
     estado_operativo: str | None = None,
     responsable_id: str | None = None,
@@ -3986,6 +3987,9 @@ def build_simple_work_progress_rows(
             PMProyecto.activo == True,
         )
     )
+
+    if project_id is not None:
+        query = query.where(PMProyecto.id == project_id)
 
     if search:
         pattern = f"%{search.strip().lower()}%"

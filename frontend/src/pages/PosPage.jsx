@@ -600,7 +600,7 @@ function toReportDateEnd(value) {
 
 function escapeCsvValue(value) {
   const stringValue = String(value ?? "");
-  if (/[",\n]/.test(stringValue)) {
+  if (/[",\r\n]/.test(stringValue)) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
   return stringValue;
@@ -609,7 +609,7 @@ function escapeCsvValue(value) {
 
 function downloadCsvFile(filename, rows) {
   const csvContent = rows.map((row) => row.map(escapeCsvValue).join(",")).join("\n");
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob(["\uFEFF", csvContent], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
