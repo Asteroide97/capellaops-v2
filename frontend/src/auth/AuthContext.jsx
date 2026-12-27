@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { apiRequest, getInventoryOnboardingStatus } from "../api/client";
+import { notifyVerifiedSignup } from "../lib/verifiedSignup";
 import { watchAccess } from "./accessWatch";
 import { createTabSession } from "./tabSession";
 
@@ -180,6 +181,7 @@ export function AuthProvider({ children }) {
       },
     });
 
+    if (!employee && response?.empresa?.id && response.access_token) notifyVerifiedSignup();
     setNotice(employee ? "Invitación aceptada. Tu cuenta está activa." : "");
     persistSession(response.access_token, response.empresa.id, { principal: response.user.id });
     await hydrateSession(response.access_token, response.empresa.id);

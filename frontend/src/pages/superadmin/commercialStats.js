@@ -16,7 +16,7 @@ export function commercialStats(rows, range, mode, selected) {
   let qa = 0;
   for (const row of rows) {
     if (row.day < range.start || row.day > range.end) continue;
-    const test = row.campaign.split("/")[2]?.startsWith("qa-") ?? false;
+    const test = /^qa[-_]/.test(row.campaign.split("/")[2] ?? "");
     if (test) qa += row.view + row.register_click + row.demo_accepted + row.verified;
     if ((mode === "qa" && !test) || (mode === "live" && test)) continue;
     if (!groups.has(row.campaign)) groups.set(row.campaign, []);

@@ -63,7 +63,7 @@ export default function CommercialDashboard({token}) {
           <option value="">Todas las campañas</option>
           {campaigns.map(c=><option key={c.key} value={c.key}>{names(c.key)}</option>)}
         </select></label>
-        <small>{mode === "live" ? number(qa)+" eventos QA excluidos" : "QA identifica campañas con prefijo qa-"}</small>
+        <small>{mode === "live" ? number(qa)+" eventos QA excluidos" : "QA identifica campañas con prefijo qa- o qa_"}</small>
       </div>
       <div className="cm-cards">{metrics.map(([key,title,Icon,tone]) =>
         <button key={key} type="button" aria-pressed={key===metric} style={{"--tone":tone}} onClick={()=>setMetric(key)}>
