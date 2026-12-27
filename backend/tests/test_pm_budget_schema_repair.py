@@ -153,21 +153,27 @@ class PMBudgetSchemaRepairMigrationTestCase(unittest.TestCase):
             trial_ends_at=datetime.now(timezone.utc) + timedelta(days=30),
         )
         user = Usuario(
+            id=str(uuid4()),
             email=f"{suffix}@example.com",
             full_name=f"User {suffix}",
             password_hash="hash",
             is_active=True,
             is_superadmin=False,
         )
-        self.db.add_all([plan, company, user])
+        # 0044/0045 predate email_verified_at and warehouse_ids. Insert only historical fields.
+        self.db.add_all([plan, company])
+        self.db.execute(Usuario.__table__.insert().values(
+            id=user.id, email=user.email, full_name=user.full_name, password_hash=user.password_hash,
+            is_active=user.is_active, is_superadmin=user.is_superadmin,
+        ))
         self.db.flush()
 
-        membership = EmpresaUsuario(
+        self.db.execute(EmpresaUsuario.__table__.insert().values(
             empresa_id=company.id,
             usuario_id=user.id,
             role="admin",
             is_active=True,
-        )
+        ))
         config = EmpresaPMConfig(
             empresa_id=company.id,
             pm_enabled=True,
@@ -187,7 +193,7 @@ class PMBudgetSchemaRepairMigrationTestCase(unittest.TestCase):
             created_by=user.id,
             updated_by=user.id,
         )
-        self.db.add_all([membership, config, project])
+        self.db.add_all([config, project])
         self.db.flush()
         budget = PMPresupuesto(
             empresa_id=company.id,

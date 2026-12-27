@@ -85,6 +85,7 @@ export default function PMProjectSetupProgress({
   const planningReady = activeParts.length > 0 && activeParts.every((item) => item.fecha_inicio_sugerida && item.fecha_fin_sugerida);
   const executionStarted = (tasks ?? []).some((task) => Number(task.porcentaje_avance ?? 0) > 0 || ["en_progreso", "completada", "completed", "done"].includes(String(task.estatus ?? "").toLowerCase()));
 
+  const closed = ["completado", "cancelado"].includes(project?.estatus);
   const steps = [
     {
       key: "budget",
@@ -114,7 +115,7 @@ export default function PMProjectSetupProgress({
       available: planningReady,
       warning: hasPartialPlan,
       note: planGenerated
-        ? `${generatedTasks.length} pendientes conectados con las partidas.`
+        ? (generatedTasks.length === 1 ? "1 tarea vinculada al presupuesto." : `${generatedTasks.length} tareas vinculadas al presupuesto.`)
         : hasPartialPlan
           ? `${linkedPartCount} de ${activeParts.length} partidas ya están conectadas.`
           : "Genera los pendientes a partir de la estructura revisada.",
@@ -123,12 +124,14 @@ export default function PMProjectSetupProgress({
       key: "baseline",
       title: "Línea base",
       done: Boolean(activeBaseline),
-      available: scheduleReady,
+      available: scheduleReady && !closed,
       note: activeBaseline
         ? `Activa: ${safeDisplayText(activeBaseline.nombre, "Línea base principal")}.`
-        : scheduleReady
-          ? "Valida el plan para guardar una referencia de control."
-          : "Se habilita cuando el cronograma esté configurado.",
+        : closed && !loadError
+          ? "El proyecto se cerró sin línea base activa."
+          : scheduleReady
+            ? "Valida el plan para guardar una referencia de control."
+            : "Se habilita cuando el cronograma esté configurado.",
     },
     {
       key: "execution",
@@ -138,10 +141,13 @@ export default function PMProjectSetupProgress({
       note: executionStarted ? "Ya hay avance registrado en el trabajo." : activeBaseline ? "Registra avances, fotos, materiales, horas y costos." : "Se habilita después de validar el plan.",
     },
   ];
-  const completedCount = steps.filter((step) => step.done).length;
+  // The first visible milestone (project creation) is always complete.
+  const completedCount = 1 + steps.filter((step) => step.done).length;
 
   let nextAction = { label: "Preparar presupuesto", onClick: onOpenBudget };
-  if (activeImport) {
+  if (closed) {
+    nextAction = { label: "", onClick: null };
+  } else if (activeImport) {
     nextAction = { label: "Continuar revisión", onClick: onOpenBudget };
   } else if (hasDetailedBudget && !planningReady) {
     nextAction = { label: "Revisar estructura", onClick: onReviewStructure };
@@ -163,7 +169,7 @@ export default function PMProjectSetupProgress({
         <div>
           <span className="pm-project-setup-eyebrow">Guía del proyecto</span>
           <h2>Configuración del proyecto</h2>
-          <p>{loading ? "Revisando el avance de configuración…" : `${completedCount} de 5 pasos completados`}</p>
+          <p>{loading ? "Revisando el avance de configuración…" : `${completedCount} de ${steps.length + 1} pasos completados`}</p>
         </div>
         <div className="pm-project-setup-actions">
           {loadError ? (
@@ -190,13 +196,14 @@ export default function PMProjectSetupProgress({
         {steps.map((step) => {
           const state = getStepState(step.done, step.available, step.warning);
           const Icon = step.done ? Check : Circle;
+          const missingBaseline = closed && !loadError && step.key === "baseline" && !step.done;
           return (
             <li className={`pm-project-setup-row is-${state}`} key={step.key}>
               <span className="pm-project-setup-check"><Icon size={15} /></span>
               <strong>{step.title}</strong>
               <span>{loading ? "Verificando…" : step.note}</span>
               <StatusBadge tone={step.done ? "success" : step.warning ? "warning" : step.available ? "info" : "neutral"}>
-                {loading ? "Verificando" : step.done ? "Completado" : step.warning ? "Requiere atención" : step.available ? "Pendiente" : "Después"}
+                {loading ? "Verificando" : step.done ? "Completado" : missingBaseline ? "Sin registrar" : step.warning ? "Requiere atención" : step.available ? "Pendiente" : "Después"}
               </StatusBadge>
             </li>
           );

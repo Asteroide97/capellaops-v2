@@ -13702,6 +13702,11 @@ def cancel_project_estimation(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Una estimacion cobrada no puede cancelarse.")
     if estimation.estatus == "cancelada":
         return serialize_estimation(db, estimation)
+    if estimation.estatus not in {"borrador", "enviada_aprobacion"} or decimal_or_zero(estimation.monto_cobrado) > ZERO:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Solo se puede cancelar una estimación en borrador o pendiente de aprobación sin cobros.",
+        )
     estimation.estatus = "cancelada"
     estimation.cancelada_at = utcnow()
     estimation.updated_by = pm_context.user.id

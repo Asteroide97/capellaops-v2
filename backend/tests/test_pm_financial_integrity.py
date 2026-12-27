@@ -104,6 +104,34 @@ class Finance(unittest.TestCase):
         self.assertEqual(D(c['costo_total_snapshot']), 250)
         self.assertEqual(D(self.request(self.base + '/costs')['costo_total_real']), 250)
 
+
+    def test_cancellation_preserves_partial_collection(self):
+        self.plan()
+        path, _ = self.estimation(100)
+        self.post(path + '/mark-collected', monto_cobrado=300, saldo_esperado=1000)
+        self.post(path + '/cancel', 409)
+        summary = self.request(self.base + '/estimations-summary')
+        self.assertEqual((D(summary['total_cobrado']), D(summary['pendiente_por_cobrar'])), (300, 700))
+        self.post(path + '/mark-collected', monto_cobrado=700, saldo_esperado=700)
+        self.post(path + '/cancel', 409)
+        self.assertEqual(D(self.request(self.base + '/estimations-summary')['total_cobrado']), 1000)
+
+    def test_cancel_only_before_approval(self):
+        self.plan()
+        for submit in (False, True):
+            estimate = self.post(self.base + '/estimations', 201, nombre='Preapproval')
+            path = '/pm/estimations/' + estimate['id']
+            if submit:
+                self.post(path + '/details', 201, presupuesto_partida_id=self.part, tarea_id=self.task, avance_actual_pct=25)
+                self.post(path + '/submit')
+            for _ in range(2):
+                self.assertEqual(self.post(path + '/cancel')['estatus'], 'cancelada')
+        approved, _ = self.estimation(25)
+        self.post(approved + '/cancel', 409)
+        self.post(approved + '/mark-sent')
+        self.post(approved + '/cancel', 409)
+        self.assertEqual(D(self.request(self.base + '/estimations-summary')['pendiente_por_cobrar']), 250)
+
     def test_estimation_retry(self):
         self.plan()
         e, ap = self.estimation(25, retencion_pct=10, anticipo_aplicado=25)
